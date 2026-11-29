@@ -29,6 +29,21 @@
 // it don't all want, so when a third runs out of slots (a busy picture
 // scrolling: a different cell in almost every place) a cell keeps its old
 // look for a picture rather than another's appearing in it.
+//
+// The console can't be asked what its VRAM holds, and now and then it reads
+// a byte off the cart's bus wrong: a wrong VRAM byte, a wrong register (the
+// border's colour, the mode), or a list misread from that byte on. Each
+// list therefore writes again some of what the console should hold already.
+// Built with -DNESCV_HEAL (as this plugin is), that is one VDP
+// register a list in turn, and a slice of the patterns, both name tables,
+// the sprite table and the colours (13,952 bytes) from where the last
+// list's slice ended: 128 bytes in the vertical blank part of every list,
+// and up to 512 when the list has room in the first half of the frame. A
+// wrong byte lasts until the slice comes round: about half a second, and
+// two seconds when every list is full. Without it, refresh() writes the
+// names and the slots on screen again, a pass about every half second,
+// and only while no picture's cells are going in; registers and the sprite
+// table not at all.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -105,7 +120,7 @@ typedef struct {
     uint32_t tv_frames, offered, shown, same, uploads, hits, overflow, clash_rows, index_resets;
     uint32_t overflow_shared;  // (no longer happens: a slot on screen only takes a look all its cells want)
     uint32_t held;             // cells that kept their old look for a picture (a third had no slot for them)
-    uint32_t refreshed;        // bytes rewritten as they are (refresh())
+    uint32_t refreshed;        // bytes rewritten as they are (refresh(), or heal())
     uint32_t name_bytes, flips, memo_hits, memo_misses;
     uint64_t t_used;
     uint32_t t_max;
@@ -145,12 +160,22 @@ typedef struct {
     nescv_stats_t stats;
     nescv_memo_t memo[NESCV_MEMO];
     uint32_t band_clash;       // the picture's clashes so far (nescv_band)
+#ifdef NESCV_HEAL
+    // what the console should hold, sent again in turn (heal()): where the
+    // next slice starts, the register sent next, and the registers and the
+    // sprite table as the lists have left them
+    uint16_t heal_at;
+    uint8_t heal_reg;
+    uint8_t reg[8];
+    uint8_t sat[128];
+#else
     // the screen rewritten as it is, a little each frame (refresh()): the
     // next step (a row of names, then each cell's slot), and which slots
     // this pass has done (refresh_seen == refresh_pass)
     uint16_t refresh_at;
     uint8_t refresh_pass;
     uint8_t refresh_seen[3][256];
+#endif
 } nescv_t;
 
 void nescv_init(nescv_t *e);
@@ -200,7 +225,10 @@ uint64_t nescv_next_shown(const nescv_t *e);
 // The kernel leaves sprites off ($1B00 = $D0; sprite patterns at $3800, R1
 // $E0: 8 x 8). These go into the next list's vertical blank part, ahead of
 // the picture's, in the order given; false (and nothing queued) when they
-// don't fit in what's left of NESCV_EXTRA_MAX.
+// don't fit in what's left of NESCV_EXTRA_MAX. With NESCV_HEAL, what they
+// write to the registers and to the sprite table ($1B00-$1B7F) is sent
+// again with the rest; other writes outside nescv's own tables aren't (the
+// sprite patterns at $3800 are outside what it sends again).
 bool nescv_vram(nescv_t *e, uint16_t addr, const uint8_t *d, int n);
 bool nescv_reg(nescv_t *e, uint8_t r, uint8_t v);
 // tests: index entries whose slot doesn't hold their cell

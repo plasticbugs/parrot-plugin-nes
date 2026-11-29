@@ -297,7 +297,14 @@ void nescv_init(nescv_t *e) {
     e->vram_r7 = -1;
     e->backdrop = 1;
     e->now = 1;
+#ifdef NESCV_HEAL
+    // as gbkernel.asm leaves them: its registers, and all of VRAM 0 but $1B00 ($D0, no sprites)
+    static const uint8_t KERNEL_REGS[8] = {0x02, 0xE0, 0x06, 0xFF, 0x03, 0x36, 0x07, 0x01};
+    memcpy(e->reg, KERNEL_REGS, 8);
+    e->sat[0] = 0xD0;
+#else
     e->refresh_pass = 1;
+#endif
 }
 
 bool nescv_wants_picture(const nescv_t *e) {
@@ -744,7 +751,85 @@ NESCV_HOT static void work(nescv_t *e, list_t *l) {
     }
 }
 
-#ifndef NESCV_020
+#ifdef NESCV_HEAL
+// What the console should hold already, sent again in turn (nescv.h): one
+// VDP register a list, and a slice of VRAM from where the last list's slice
+// ended. The console can't be asked what its VRAM holds, so a byte it read
+// wrong off the cart's bus (a VRAM byte, a register, or a list misread from
+// that byte on) stays until it is written again. The slice goes round what
+// the picture is made of, 13,952 bytes:
+//   $0000-$1B7F  the patterns, the names at $1800 and the sprite table
+//   $1C00-$1EFF  the names at $1C00
+//   $2000-$37FF  the colours
+// ($1B80-$1BFF, $1F00-$1FFF and the sprite patterns at $3800 show nothing
+// while the sprite table starts $D0.)
+#define HEAL_SPAN0  0x1B80
+#define HEAL_SPAN1  (HEAL_SPAN0 + 0x300)
+#define HEAL_BYTES  (HEAL_SPAN1 + 0x1800)
+#define HEAL_MIN    128            // bytes each list carries, in its vertical blank part, whatever else it has
+#define HEAL_MAX    512            // ...and up to this many with what room it has left
+#define HEAL_END    (FRAME_T / 2)  // that room: until half the frame (a long list stays as long as it was)
+
+// the console's VRAM at a, as the lists so far have left it
+static uint8_t heal_byte(const nescv_t *e, uint16_t a) {
+    if (a < 0x1800) return e->pat[a >> 11][a >> 3 & 255][a & 7];
+    if (a < 0x1B00) return e->vram_names[0][a - 0x1800];
+    if (a < 0x1B80) return e->sat[a - 0x1B00];
+    if (a < 0x1C00) return 0;
+    if (a < 0x1F00) return e->vram_names[1][a - 0x1C00];
+    if (a < 0x2000 || a >= 0x3800) return 0;
+    a = (uint16_t)(a - 0x2000);
+    return e->pat[a >> 11][a >> 3 & 255][8 + (a & 7)];
+}
+
+// the next register, in the vertical blank part (the kernel takes them nowhere else)
+static void heal_reg(nescv_t *e, list_t *l) {
+    const int r = e->heal_reg;
+    e->heal_reg = (uint8_t)((r + 1) & 7);
+    const uint8_t v = r == 2 ? (uint8_t)(6 + e->front) : r == 7 ? (uint8_t)(e->vram_r7 < 0 ? e->backdrop : e->vram_r7) : e->reg[r];
+    l_reg(l, (uint8_t)r, v);
+}
+
+// up to want bytes of the slice, as runs, while the list has room until end
+// (active: false, the vertical blank part only); returns the bytes sent
+NESCV_HOT static int heal(nescv_t *e, list_t *l, int want, uint32_t end, bool active) {
+    int sent = 0;
+    while (sent < want) {
+        const int c = e->heal_at;
+        int left;                          // bytes to the end of the span c is in
+        uint16_t a;
+        if (c < HEAL_SPAN0) { a = (uint16_t)c; left = HEAL_SPAN0 - c; }
+        else if (c < HEAL_SPAN1) { a = (uint16_t)(0x1C00 + c - HEAL_SPAN0); left = HEAL_SPAN1 - c; }
+        else { a = (uint16_t)(0x2000 + c - HEAL_SPAN1); left = HEAL_BYTES - c; }
+        int n = want - sent;
+        if (n > left) n = left;
+        if (n > 255) n = 255;
+        // what fits: in the vertical blank part, then (if it may) the active one, by end
+        int fit;
+        if (l->vblank) {
+            const int32_t t = (int32_t)VB_LIMIT - (int32_t)l->t - C_RUN_VB - C_END_VB;
+            fit = t < C_BYTE_VB ? 0 : t / C_BYTE_VB;
+            if (!fit && active) {
+                l_end_vblank(l);
+                continue;
+            }
+        } else {
+            const uint32_t lim = end < LIST_LIMIT ? end : LIST_LIMIT;
+            const int32_t t = (int32_t)lim - (int32_t)l->t - C_RUN_ACT - C_END;
+            fit = t < C_BYTE_ACT ? 0 : t / C_BYTE_ACT;
+        }
+        if (n > fit) n = fit;
+        if (n <= 0) break;
+        uint8_t d[255];
+        for (int i = 0; i < n; i++) d[i] = heal_byte(e, (uint16_t)(a + i));
+        l_run(l, a, d, n);
+        sent += n;
+        e->stats.refreshed += (uint32_t)n;
+        e->heal_at = (uint16_t)(c + n == HEAL_BYTES ? 0 : c + n);
+    }
+    return sent;
+}
+#elif !defined(NESCV_020)
 // What's on screen, written again as it is, with the time a list has left:
 // a row of names, or a cell's slot (each slot once a pass), a step at a
 // time; about half a second a pass. A write the VDP lost or took wrong
@@ -804,6 +889,12 @@ bool nescv_vram(nescv_t *e, uint16_t addr, const uint8_t *d, int n) {
     memcpy(b + 4, d, (size_t)n);
     e->extra_n += (uint16_t)(4 + n);
     e->extra_t += C_RUN_VB + (uint32_t)n * C_BYTE_VB;
+#ifdef NESCV_HEAL
+    for (int i = 0; i < n; i++) {          // the sprite table, as heal() sends it again
+        const uint16_t a = (uint16_t)((addr + i) & 0x3FFF);
+        if (a >= 0x1B00 && a < 0x1B80) e->sat[a - 0x1B00] = d[i];
+    }
+#endif
     return true;
 }
 
@@ -815,6 +906,9 @@ bool nescv_reg(nescv_t *e, uint8_t r, uint8_t v) {
     b[2] = 0x80 | r;
     e->extra_n += 3;
     e->extra_t += C_REG;
+#ifdef NESCV_HEAL
+    e->reg[r] = v;                         // (R2 and R7 are the picture's: heal_reg() has them from it)
+#endif
     return true;
 }
 
@@ -847,6 +941,11 @@ NESCV_HOT size_t nescv_tv_frame(nescv_t *e, const uint8_t *psg, int npsg, uint8_
         e->extra_t = 0;
     }
     if (target_done(e)) flip(e, &l);
+#ifdef NESCV_HEAL
+    // a register and the first of the slice, whatever else the list has
+    heal_reg(e, &l);
+    int healed = heal(e, &l, HEAL_MIN, 0, false);
+#endif
     if (!e->has_target && e->has_latest) {
         e->has_latest = false;
         if (e->latest_index > e->shown_index) start(e);
@@ -856,7 +955,10 @@ NESCV_HOT size_t nescv_tv_frame(nescv_t *e, const uint8_t *psg, int npsg, uint8_
         // done in the vertical blank part: show it now
         if (target_done(e) && l.vblank && l.t + 2 * C_REG + C_END_VB <= VB_LIMIT) flip(e, &l);
     }
-#ifndef NESCV_020
+#ifdef NESCV_HEAL
+    // the rest of the slice, with the room the picture left (its cells first)
+    if (!(e->has_target && e->up_head != e->up_tail)) heal(e, &l, HEAL_MAX - healed, HEAL_END, true);
+#elif !defined(NESCV_020)
     refresh(e, &l);
 #endif
     l_end_vblank(&l);

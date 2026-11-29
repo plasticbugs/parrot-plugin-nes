@@ -45,6 +45,9 @@ target_include_directories(nes SYSTEM PRIVATE ${Q}/core_quicknes ${Q}/emu2413)
 # LDRD/STRD, which fault (vendor/quicknes/VENDORED.md). QNES_EXT_TILE_CACHE:
 # a CHR ROM's tile cache where nes.cpp says.
 target_compile_definitions(nes PRIVATE NO_UNALIGNED_ACCESS QNES_EXT_TILE_CACHE)
+# NESCV_HEAL: each list sends a register and a slice of VRAM again, so a byte
+# the console read wrong off the bus is gone within a second or two (nescv.h).
+target_compile_definitions(nes PRIVATE NESCV_HEAL)
 # -DNES_NESCV_020=ON: nescv's slot choice as 0.2.0 and 0.4.0 had it (nescv.c:
 # no refresh, a full third overwrites a slot on screen), to compare on the
 # console
@@ -71,6 +74,6 @@ cvpsram_use(nes)
 cvpad_use(nes)                              # USB game pads: the port is a host
 pico_enable_stdio_usb(nes 0)
 pico_enable_stdio_uart(nes 0)
-cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION 0.4.11 BY "Parrot Cart"
+cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION 0.4.12 BY "Parrot Cart"
               HOME /NES OPENS .nes USES usb-host psram ICON src/nes_icon.txt FILE_ICON src/nes_file_icon.txt HEAP
               README CART-README.md)
