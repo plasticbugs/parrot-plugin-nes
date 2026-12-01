@@ -26,6 +26,9 @@
 
 #include "cvusb_midi.h"
 #include "cvusb_pvt.h"
+#if CVUSB_PADS
+#include "cvpad_xi.h"
+#endif
 
 #define OUTQ 64                 // packets waiting to go out (a power of 2)
 
@@ -88,19 +91,26 @@ static void mh_close(uint8_t daddr) {
     memset(&m, 0, sizeof m);
 }
 
-static usbh_class_driver_t const driver = {
-    .name = "MIDI",
-    .init = mh_init,
-    .deinit = mh_deinit,
-    .open = mh_open,
-    .set_config = mh_set_config,
-    .xfer_cb = mh_xfer_cb,
-    .close = mh_close,
+// TinyUSB takes the application's drivers as one array: with PADS, cvpad.c's
+// for Xbox pads (cvpad_xi.h) goes beside this one
+static usbh_class_driver_t const drivers[] = {
+    {
+        .name = "MIDI",
+        .init = mh_init,
+        .deinit = mh_deinit,
+        .open = mh_open,
+        .set_config = mh_set_config,
+        .xfer_cb = mh_xfer_cb,
+        .close = mh_close,
+    },
+#if CVUSB_PADS
+    CVPAD_XI_DRIVER,
+#endif
 };
 
 usbh_class_driver_t const *usbh_app_driver_get_cb(uint8_t *count) {
-    *count = 1;
-    return &driver;
+    *count = (uint8_t)(sizeof drivers / sizeof drivers[0]);
+    return drivers;
 }
 
 static void send_queued(void) {

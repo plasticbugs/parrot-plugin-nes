@@ -11,3 +11,11 @@ template (https://github.com/plasticbugs/parrot-plugin-template)
 also: core 1 (the bus loop) goes first on the chip's bus, so core 0 and
 DMA can't make a byte late: cvframes.c and cvkernel.c set it before
 they start core 1, as the plugin template's 5749d28 does
+  firmware/revc/sdk/xinput.c, xinput.h, cvpad_xi.h, and in cvpad.c/.h,
+  hidpad.c/.h, cvusb.c/.h, cvusb_pvt.h, cvusb_midih.c, cvplugin.cmake,
+  README.md and tinyusb/
+      USB pads from the kit's main (031b13b): Xbox pads, HID pads such as
+      the Logitech F310 read from the start, every interrupt endpoint polled
+      on EPX in software (upstream TinyUSB befe85e0's RP2 host driver), a
+      pad replugged between two hub port reads found again. Put here by a
+      three-way merge of the kit's f6be71f..031b13b sdk/ changes

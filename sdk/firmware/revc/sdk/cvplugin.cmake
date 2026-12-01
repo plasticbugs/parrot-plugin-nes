@@ -167,7 +167,7 @@ function(cvpad_use TARGET)
     if (features MATCHES "PADS|KEYBOARD|MOUSE|MIDI")
         message(FATAL_ERROR "cvpad_use(${TARGET}) with cvcart_features()'s USB features: PADS there takes its place")
     endif()
-    target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c)
+    target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c ${CVSDK_DIR}/xinput.c)
     if (NOT CVPAD_TINYUSB_VENDORED)
         # the pico-sdk's TinyUSB 0.18 (no cvpad_tinyusb.cmake): its hub
         # driver asks for the hub descriptor with wValue 0, which a VIA
@@ -249,7 +249,7 @@ function(cvcart_features TARGET)
             endif()
         endforeach()
         if (F_PADS)
-            list(APPEND usb_src ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c)
+            list(APPEND usb_src ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c ${CVSDK_DIR}/xinput.c)
             target_compile_definitions(${TARGET} PRIVATE CVUSB=1)    # cvpad.c's hooks for cvusb.c
         endif()
         if (F_KEYBOARD OR F_MOUSE)

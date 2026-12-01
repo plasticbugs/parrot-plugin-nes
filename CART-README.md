@@ -43,4 +43,5 @@ The first pad plays along with the console's controller as player 1. A second pa
 - QuickNES, from Nes_Emu 0.7.0 by Shay Green (blargg), in the frank-nes fork, under the LGPL-2.1-or-later. The source is at https://github.com/rh1tech/frank-nes
 - emu2413 by Mitsutaka Okazaki, changed for VRC7 by xodnizel, under its own permissive license.
 - TinyUSB by Ha Thach, under the MIT license. The source is at https://github.com/hathach/tinyusb
+- OGX-Mini's Xbox pad drivers by wiredOpposite, OpenStickCommunity, Jason Skuby and Ryan Wendland, under the MIT license. The source is at https://github.com/wiredopposite/OGX-Mini
 - The plugin itself is by Parrot Cart. Its source, with the changes made to QuickNES, is linked next to its download.

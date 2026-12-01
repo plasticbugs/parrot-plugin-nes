@@ -9,7 +9,7 @@
 // (usb-host, usb-device). The features:
 //
 //   PADS      up to two game pads (gamepad.h): the Switch Pro Controller and
-//             pads that act as one, and plain HID pads (cvpad.c)
+//             pads that act as one, plain HID pads, and Xbox pads (cvpad.c)
 //   KEYBOARD  USB keyboards: each key pressed and let go, with its character
 //   MOUSE     USB mice: movement, buttons and the wheel
 //   MIDI_IN   a USB MIDI keyboard or other MIDI device (PSG Synth's driver)
@@ -149,7 +149,8 @@ uint32_t cvusb_task_max_us(void);
 // a frame.
 bool cvusb_pad(int n, gamepad_t *p) CVUSB_IF_PADS;
 
-// What is in slot n, for a screen: "SWITCH PRO", "HID PAD", or NULL.
+// What is in slot n, for a screen: "SWITCH PRO", "HID PAD", "XBOX 360",
+// "XBOX 360 WIRELESS", "XBOX ONE", "XBOX", or NULL.
 const char *cvusb_pad_kind(int n) CVUSB_IF_PADS;
 
 // The directions a pad holds (GP_UP, GP_DOWN, GP_LEFT, GP_RIGHT): its

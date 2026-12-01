@@ -14,7 +14,7 @@ example to copy.
 | `cvsd.c/.h` | The microSD card on SPI0, driven the same way the menu drives it. `cvsd_open_launched()` mounts the card and opens the launch block's file by its first cluster, with no path lookup. If you call `cvsd_resume()` instead of `cvsd_init()`, the plugin keeps using the card as the menu left it, already started (the card responds to CMD58 the way a started card does). That skips starting the card, which takes 0.1 to 1 s. `../cvplay` does this. If it returns false, start the card with `cvsd_init()`. The file system is `../sdplayer/fsro.h` (FAT16, FAT32 and exFAT, with MBR or GPT). |
 | `cvframes.c/.h` | The console side for a plugin that makes whole pictures on the cart, like the NES and Game Boy plugins. It uses the Game Boy kernel (`coleco/gbcv/kernel/gbkernel.asm`), which runs one command list each TV frame. Core 1 presents it to the console as a MegaCart and gives the console the newest list at the start of each frame (`cvf_publish`). The plugin gets the controller as the kernel read it (`cvf_input`) and the count of TV frames started (`cvf_frames`). The power check and RESET work as in `cvkernel.c`. It's the menu's Game Boy mode, as a library. |
 | `cvpsram.c/.h` | The cart's 8 MB PSRAM, set up the same way as in the menu's Game Boy mode. It runs QPI at clk_sys / 2, mapped through the XIP cache (`CVPSRAM_CACHED`), with an uncached alias for filling it. |
-| `cvpad.c/.h` | USB game pads. The USB port becomes a host (TinyUSB, through a powered hub), and up to two pads are read as `gamepad_t` (`gamepad.h`, with buttons named by where they are and sticks from -2048 to 2047). It supports the Switch Pro Controller and pads that act like one (`swpro.c`, which starts them up), and plain HID pads (`hidpad.c`, which reads their report descriptor). `cvpad_dirs()` gives the d-pad or the left stick as directions. The TinyUSB configuration is `cvpad_tusb/tusb_config.h`. If you include `cvpad_tinyusb.cmake` before `pico_sdk_import.cmake`, as the NES plugin does, the USB host is `tinyusb/` (TinyUSB 0.21 and later fixes, listed in `tinyusb/VENDORED.md`). The pads' task then runs every millisecond from a timer interrupt and never waits, and `cvpad_get()` latches a button tapped between two calls. Without it, the host is the pico-sdk's TinyUSB 0.18, run from the plugin's loop by `cvpad_task()`. That version sleeps for 450 ms or more whenever a device is plugged in, and it can panic on a late buffer (as NES 0.4.2 did on the console). `cvpad_info()` and `cvpad_set_log()` give what `../padtest/plugin` (PADTEST.CVP) shows on the TV, and `cvpad_task_max_us()` gives the task's longest run so far. The drivers came from `../padtest`, which tests them (`padtest/test/run.sh`). |
+| `cvpad.c/.h` | USB game pads. The USB port becomes a host (TinyUSB, through a powered hub), and up to two pads are read as `gamepad_t` (`gamepad.h`, with buttons named by where they are and sticks from -2048 to 2047). It supports the Switch Pro Controller and pads that act like one (`swpro.c`, which starts them up), plain HID pads (`hidpad.c`, which reads their report descriptor), and Xbox pads (`xinput.c`: the Xbox 360 wired and its wireless receiver, the Xbox One and Series, and the original Xbox's on an adapter, through the TinyUSB class driver in `cvpad.c` and `cvpad_xi.h`). A pad reads as at rest from the moment it's mounted, since many send nothing until something on them moves. `cvpad_dirs()` gives the d-pad or the left stick as directions. The TinyUSB configuration is `cvpad_tusb/tusb_config.h`. If you include `cvpad_tinyusb.cmake` before `pico_sdk_import.cmake`, as the NES plugin does, the USB host is `tinyusb/` (TinyUSB 0.21 and later fixes, listed in `tinyusb/VENDORED.md`). The pads' task then runs every millisecond from a timer interrupt and never waits, and `cvpad_get()` latches a button tapped between two calls. Without it, the host is the pico-sdk's TinyUSB 0.18, run from the plugin's loop by `cvpad_task()`. That version sleeps for 450 ms or more whenever a device is plugged in, and it can panic on a late buffer (as NES 0.4.2 did on the console). `cvpad_info()` and `cvpad_set_log()` give what `../padtest/plugin` (PADTEST.CVP) shows on the TV, and `cvpad_task_max_us()` gives the task's longest run so far. The drivers came from `../padtest`, which tests them (`padtest/test/run.sh`). |
 | `cvusb.c/.h` | The USB port, with each feature as a switch. `cvcart_features(target PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT)` links only the features you turn on, configures TinyUSB with only those classes (`cvusb_tusb/tusb_config.h`) and sets the `.CVP`'s USES. It covers pads (`cvpad.c`, built with `CVUSB`), keyboards and mice in boot protocol (`cvusb_keys.c`, from the SCUMM plugin's `usbinput.c`), a USB MIDI device with the cart as host (`cvusb_midih.c`, PSG Synth's `midi_host.c` on TinyUSB 0.21), the cart as a MIDI device on a computer (`cvusb_midid.c`, the SCUMM plugin's `usbmidi_dev.c`), and MIDI packets in both directions (`cvusb_midi.c`, from PSG Synth's `usbmidi.c`). With host features and MIDI_OUT together, the port tries the computer first and becomes a host if no computer connects, as the SCUMM plugin does. The calls are `cvusb_start()`, `cvusb_task()` and the getters. See "USB features" below. |
 | `cvfont.c/.h` | A 6x8 font with lower case, for a canvas: 40 columns in the 240 pixels a TV shows. `cvfont_use()` links it. It's portable. |
 | `cvedit.c/.h` | A plain text editor to embed: word wrap, keys from `cvusb.h`, and files on the card (open, and a save that survives a power cut). The host gives it a buffer and a region of the canvas, feeds it keys, and gets an event for the keys it doesn't use (keypad 4, Ctrl+R). The Text Editor plugin (`../textedit`) is a thin wrapper around it. `cvedit_use()` links it. It's portable. |
@@ -105,7 +105,7 @@ cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0)   # USES 
 
 | Feature | What plugs in | The port | USES | Code |
 |---|---|---|---|---|
-| `PADS` | up to two game pads, including the Switch Pro Controller (and pads in Switch mode) and plain HID pads | host, through a powered hub | usb-host | `cvpad.c`, `swpro.c`, `hidpad.c` |
+| `PADS` | up to two game pads, including the Switch Pro Controller (and pads in Switch mode), plain HID pads and Xbox pads | host, through a powered hub | usb-host | `cvpad.c`, `swpro.c`, `hidpad.c`, `xinput.c` |
 | `KEYBOARD` | USB keyboards | host | usb-host | `cvusb_keys.c` |
 | `MOUSE` | USB mice | host | usb-host | `cvusb_keys.c` |
 | `MIDI_IN` | a USB MIDI keyboard, or any class-compliant MIDI device | host | usb-host | `cvusb_midih.c`, `cvusb_midi.c` |
@@ -155,7 +155,9 @@ for (;;) {
   | `PADS MIDI_OUT` | 53.8K | 12.0K |
   | all five | 60.8K | 13.2K |
 
-  `PSRAM` and `CARD` cost only what the plugin calls.
+  `PSRAM` and `CARD` cost only what the plugin calls. The Xbox pads
+  added about 5.8K of code and 2.1K of data to `PADS` after this table
+  was made (measured on the Feature Test plugin).
 - `cvinput.h` combines player 1's inputs for either kernel. USB pad 1
   counts as the console's controller, with the d-pad or stick as the
   stick, B as the left fire button, A as the right, and X and Y as the
@@ -238,9 +240,8 @@ of the console.
   US key's character.
 - MIDI over more than one cable (port) of a device. Cable numbers are
   ignored, and only one MIDI device is read at a time.
-- `hidpad.c` takes a pad's Rx and Ry for its right stick when it has
-  them. A DualShock 4 reports its right stick as Z and Rz and its
-  triggers as Rx and Ry, so its right stick would read as the triggers.
+- Rumble, and the Xbox pads' headsets. Xbox pads are read only with
+  TinyUSB 0.21 (`cvpad_tinyusb.cmake` or `cvcart_features()`).
 - Switching the port between host and device after the start, for
   example when a computer is plugged in later.
 - `cv_pick_file`, for a plugin to ask the menu for a second file.

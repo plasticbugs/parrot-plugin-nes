@@ -4,10 +4,11 @@
 //
 //   the port            here: host or device, and the choice between them
 //                       (the SCUMM plugin's usb_choose(), without its wait)
-//   PADS                cvpad.c, swpro.c, hidpad.c, as cvpad_use() has them;
-//                       built with CVUSB, cvpad.c leaves the port and its
-//                       timer to this file and gets the HID interfaces that
-//                       aren't a keyboard's or a mouse's
+//   PADS                cvpad.c, swpro.c, hidpad.c, xinput.c, as cvpad_use()
+//                       has them; built with CVUSB, cvpad.c leaves the port
+//                       and its timer to this file and gets the HID
+//                       interfaces that aren't a keyboard's or a mouse's,
+//                       and the Xbox pads' (its own class driver)
 //   KEYBOARD, MOUSE     here, with cvusb_keys.c reading the reports (the
 //                       SCUMM plugin's usbinput.c)
 //   MIDI_IN             cvusb_midih.c (PSG Synth's midi_host.c)
@@ -267,6 +268,22 @@ void tuh_hid_report_received_cb(uint8_t daddr, uint8_t idx, uint8_t const *r, ui
     (void)r;
     (void)len;
 #endif
+}
+#endif
+
+#if CVUSB_PADS
+// A receive that failed: a keyboard's or a mouse's asked for again (as
+// TinyUSB's own default does), a pad's to cvpad.c, which counts it.
+void tuh_hid_report_failed_cb(uint8_t daddr, uint8_t idx, xfer_result_t result) {
+#if CVUSB_KEYBOARD || CVUSB_MOUSE
+    const int i = hid_of(daddr, idx);
+    if (i >= 0) {
+        if (result != XFER_RESULT_STALLED && result != XFER_RESULT_ABORTED)
+            hid[i].rearm = !tuh_hid_receive_report(daddr, idx);
+        return;
+    }
+#endif
+    cvpad_hid_report_failed_cb(daddr, idx, result);
 }
 #endif
 
