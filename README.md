@@ -46,6 +46,8 @@ The first pad plays along with the console's controller as player 1. A second pa
 - OGX-Mini's Xbox pad drivers by wiredOpposite, OpenStickCommunity, Jason Skuby and Ryan Wendland, under the MIT license. The source is at https://github.com/wiredopposite/OGX-Mini
 - The plugin itself is by Parrot Cart. Its source, with the changes made to QuickNES, is linked next to its download.
 
+NES is a trademark of its owner. This plugin isn't made or approved by them.
+
 ## Build it yourself
 
 You need the Raspberry Pi Pico SDK 2.1.1, an Arm GNU toolchain, CMake,
