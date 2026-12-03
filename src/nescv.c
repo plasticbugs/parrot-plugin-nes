@@ -218,7 +218,11 @@ int nescv_check_index(const nescv_t *e) {
 
 #define FRAME_T    (262 * 228)
 #define VBLANK_T   (70 * 228)
+#ifdef CVF_CTRL2                        // the kernel reads controller 2 too (cvframes_controller2())
+#define C_START    660
+#else
 #define C_START    480
+#endif
 #define C_RUN_VB   106
 #define C_BYTE_VB  23
 #define C_RUN_ACT  106

@@ -3,11 +3,12 @@
 // game pad's reports (hidpad.c and swpro.c, through gamepad_t), of USB-MIDI
 // packets both ways and a MIDI device's descriptors (cvusb_midi.c), and
 // player 1 as cvinput.h puts the console's controller and USB pad 1
-// together.
+// together, and which player each pad is (cvplayers.h).
 #include <stdio.h>
 #include <string.h>
 
 #include "cvinput.h"
+#include "cvplayers.h"
 #include "cvusb_keys.h"
 #include "cvusb_midi.h"
 #include "hidpad.h"
@@ -286,6 +287,55 @@ static void test_player(void) {
     CHECK(in.held == 0 && in.key == -1);
 }
 
+// cvplayers.h: pad n holds these, its player (0, 1) and what the plugin sees
+static int who(cvplayers_t *p, int n, uint32_t buttons, uint32_t *seen) {
+    gamepad_t g = {.buttons = buttons};
+    const int w = cvplayers_pad(p, n, &g);
+    *seen = g.buttons;
+    return w;
+}
+
+static void test_players(void) {
+    cvplayers_t p = {0};
+    uint32_t b;
+    // as plugged in, and L and R on their own are the plugin's
+    CHECK(who(&p, 0, GP_UP, &b) == 0 && b == GP_UP && who(&p, 1, GP_L | GP_R, &b) == 1 && b == (GP_L | GP_R));
+    CHECK(who(&p, 1, 0, &b) == 1 && who(&p, 0, GP_R, &b) == 0 && b == GP_R);
+    // Select after R: R was already the plugin's press; nothing changes
+    CHECK(who(&p, 0, GP_R | GP_MINUS, &b) == 0 && b == (GP_R | GP_MINUS));
+    CHECK(who(&p, 0, GP_MINUS, &b) == 0 && b == GP_MINUS);
+    // Select, then R: pad 1 is player 2 at once, pad 2 player 1; R isn't seen
+    CHECK(who(&p, 0, GP_MINUS | GP_R | GP_EAST, &b) == 1 && b == (GP_MINUS | GP_EAST) && who(&p, 1, GP_DOWN, &b) == 0);
+    // Select let go first: R stays out until it's let go, then it's the plugin's again
+    CHECK(who(&p, 0, GP_R, &b) == 1 && b == 0 && who(&p, 0, 0, &b) == 1 && who(&p, 0, GP_R, &b) == 1 && b == GP_R);
+    // again: still player 2 (it chooses, it doesn't toggle)
+    who(&p, 0, GP_MINUS, &b);
+    CHECK(who(&p, 0, GP_MINUS | GP_R, &b) == 1 && b == GP_MINUS);
+    who(&p, 0, 0, &b);
+    // L: player 1 again
+    who(&p, 0, GP_MINUS, &b);
+    CHECK(who(&p, 0, GP_MINUS | GP_L, &b) == 0 && b == GP_MINUS && who(&p, 1, 0, &b) == 1 && p.swap == 0);
+    // pad 2 chooses player 1, then player 2
+    who(&p, 1, GP_MINUS, &b);
+    CHECK(who(&p, 1, GP_MINUS | GP_L, &b) == 0 && who(&p, 0, 0, &b) == 1);
+    CHECK(who(&p, 1, GP_MINUS, &b) == 0 && who(&p, 1, GP_MINUS | GP_R, &b) == 1 && who(&p, 0, 0, &b) == 0);
+    // both at once, or with Start too (back to the menu): no change
+    who(&p, 0, GP_MINUS, &b);
+    CHECK(who(&p, 0, GP_MINUS | GP_L | GP_R, &b) == 0 && who(&p, 0, GP_MINUS | GP_PLUS, &b) == 0 && b == (GP_MINUS | GP_PLUS));
+    // cvinput.h's player 1 without its pad: the console's controller alone
+    cvin_t in;
+    cvin_init(&in);
+    usb_pad_in = true;
+    usb_pad = (gamepad_t){.buttons = GP_UP};
+    cvin_update(&in);
+    CHECK(in.held == CVIN_UP);
+    in.pad = 1;
+    cvin_frame(&in, 0x0F & ~0x08, 0x03, 0xF);
+    cvin_update(&in);
+    CHECK(in.held == CVIN_LEFT && in.pad_held == 0);
+    usb_pad_in = false;
+}
+
 int main(void) {
     test_keyboard();
     test_mouse();
@@ -294,6 +344,7 @@ int main(void) {
     test_midi_in();
     test_midi_out();
     test_player();
+    test_players();
     printf("cvusb: %d checks, %s\n", checks, fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }

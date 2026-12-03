@@ -16,6 +16,9 @@
 #                                plugin: core 1's bus loop is cvfserve.S,
 #                                which acts on two samples of the pins that
 #                                agree (the old loop is still the default)
+#   cvframes_controller2(game)   after cvframes_serve2: the kernel reads
+#                                controller 2 as well (gbkernel.asm built
+#                                with CONTROLLER2), and cvf_input2() has it
 #   cvpsram_use(nes)             the PSRAM (cvpsram.h)
 #   (before pico_sdk_import.cmake: include(.../sdk/cvpad_tinyusb.cmake), for
 #   cvpad_use's USB host from sdk/tinyusb, TinyUSB 0.21.0, whose tuh_task()
@@ -39,15 +42,44 @@
 #                                the plugin also needs cvkernel_use (the
 #                                canvas) and the KEYBOARD and CARD features
 #   cvcart_plugin(nesinfo ID parrotcart.nesinfo NAME "NES Info" VERSION 1.0.0
-#                 [BY "Parrot Cart"] [HOME /NES] [OPENS .nes ...] [USES usb-host ...]
+#                 [BY "Parrot Cart"] [HOME /NES] [OPENS .nes ...] [USES usb-host standalone ...]
+#                 [NEEDS /ARCADE/dkong.zip ...]
 #                 [ICON icon.txt] [FILE_ICON icon.txt] [FILE NESINFO.CVP] [HEAP]
-#                 [README README.md])
+#                 [README README.md] [CLOCK 200] [ROOM 77824])
+#
+# USES: what the plugin uses (usb-host, usb-device, psram; cvcart_features
+# adds these), and standalone: the plugin opens files (OPENS) but can also
+# start with none, an empty page or a demo of its own. The menu lists it
+# with the plugins that open no files, which always start on their own.
+# Without it, a plugin with OPENS starts only with one of its files. And
+# dips: an arcade plugin with a settings page (lib/dips), whose settings
+# file the menu makes beside the first NEEDS file (firmware 1.14 and later).
+#
+# NEEDS: files the plugin needs to start (an arcade game's ROMs, a BIOS), up
+# to 4, each by the path it has by default: /ARCADE/dkong.zip. From firmware
+# 1.11 the menu finds each before it starts the plugin (where the person
+# picked it last time, the default path, the places plugins used before)
+# and asks for one it can't find: the person picks it from the card's list,
+# and the menu keeps that in /PLUGINS/NEEDS.TXT. The plugin gets each one's
+# path from cvsd_need(k, &file) (cvsd.h), NULL from an older menu; the
+# default paths are CVPLUGIN_NEED0... for it to look at then.
 #
 # README: the plugin's README, which its details page on the cart shows a
 # page at a time. Write ordinary Markdown: cvreadme.py turns it into the
 # cart's text (30 columns, ASCII) when the plugin is built, and
 # `python3 cvreadme.py README.md` prints what the cart will show. Credits,
 # licences and where the source is belong there.
+#
+# CLOCK 200: the plugin runs at 200 MHz instead of 150 (cvclock.c sets it
+# before main(); CLOCK.md has what changes and why it is safe). The bus loops
+# are built for it (cvclock.h), the card's SPI keeps its 25 MHz, the PSRAM
+# runs at 100 MHz, and the menu is at 150 MHz again after it. Without CLOCK,
+# or with CLOCK 150, nothing changes: the plugin is the same to the byte.
+#
+# ROOM: the bytes of RAM the plugin takes past its .bss when it starts (an
+# emulator's memory, from __bss_end__ or the HEAP). The link fails with fewer
+# left below the launch block. Without it such a plugin builds and then finds
+# no room on the cart.
 #
 # HEAP: the plugin may use malloc and new (an emulator core does): the heap
 # stops below the launch block (cvheap.h). Without it, linking malloc fails
@@ -70,6 +102,26 @@
 # mkcvp.py) and picotool.
 set(CVSDK_DIR ${CMAKE_CURRENT_LIST_DIR})
 get_filename_component(CVSDK_REVC ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
+
+# The USB code (TinyUSB and the SDK's USB files) is built for size. It runs on
+# core 0, from a 1 ms timer interrupt, and doesn't need the speed. At -O3,
+# TinyUSB's RP2 host driver that polls every interrupt endpoint in software
+# costs about 17K more, which took a dozen plugins past 0x2007EC00.
+# -DCVUSB_OPTIMIZE= (empty) builds it with the plugin's own flags again.
+set(CVUSB_OPTIMIZE "-Os" CACHE STRING "the USB code's optimisation (core 0 only); empty: the plugin's own flags")
+
+# cvusb_small(TARGET source...): CVUSB_OPTIMIZE for TinyUSB's sources and these
+function(cvusb_small TARGET)
+    if (NOT CVUSB_OPTIMIZE)
+        return()
+    endif()
+    set(src ${ARGN})
+    if (PICO_TINYUSB_PATH)
+        file(GLOB_RECURSE tusb ${PICO_TINYUSB_PATH}/src/*.c)
+        list(APPEND src ${tusb})
+    endif()
+    set_property(SOURCE ${src} TARGET_DIRECTORY ${TARGET} APPEND PROPERTY COMPILE_OPTIONS ${CVUSB_OPTIMIZE})
+endfunction()
 
 # the kernel's image and the handoff, once a build directory
 function(cvkernel_generate)
@@ -102,6 +154,7 @@ function(cvkernel_generate)
 endfunction()
 
 # the Game Boy kernel, the handoff and the pin order, once a build directory
+# (and the kernel that reads controller 2 too, in cvframes/controller2)
 function(cvframes_generate)
     get_property(done DIRECTORY PROPERTY CVFRAMES_GEN)
     if (done)
@@ -121,6 +174,16 @@ function(cvframes_generate)
         OUTPUT ${GEN}/gbkernel.h
         COMMAND python3 ${CVSDK_REVC}/sdplayer/bin2c.py ${GEN}/gbkernel.bin gbkernel_bin ${GEN}/gbkernel.h
         DEPENDS ${GEN}/gbkernel.bin ${CVSDK_REVC}/sdplayer/bin2c.py)
+    file(MAKE_DIRECTORY ${GEN}/controller2)
+    add_custom_command(
+        OUTPUT ${GEN}/controller2/gbkernel.bin
+        COMMAND sjasmplus --nologo -DCONTROLLER2 ${GBK}
+        WORKING_DIRECTORY ${GEN}/controller2
+        DEPENDS ${GBK})
+    add_custom_command(
+        OUTPUT ${GEN}/controller2/gbkernel.h
+        COMMAND python3 ${CVSDK_REVC}/sdplayer/bin2c.py ${GEN}/controller2/gbkernel.bin gbkernel_bin ${GEN}/controller2/gbkernel.h
+        DEPENDS ${GEN}/controller2/gbkernel.bin ${CVSDK_REVC}/sdplayer/bin2c.py)
     add_custom_command(
         OUTPUT ${GEN}/handoff.bin
         COMMAND sjasmplus --nologo ${HO}
@@ -155,6 +218,22 @@ function(cvframes_serve2 TARGET)
     target_compile_definitions(${TARGET} PRIVATE CVF_SERVE2)
 endfunction()
 
+# cvframes_controller2(game), after cvframes_serve2: controller 2 as well.
+# The kernel reads port $FF as it reads $FC and reports it at $FF80-$FFAF
+# (179 Z80 cycles more at each frame's start, gbkernel.asm's header); the
+# bus loop takes $FF80-$FFBF as selects too (cvfserve.S, CVF_CTRL2); and
+# cvf_input2() returns it. main()'s #include "gbkernel.h" is that kernel.
+function(cvframes_controller2 TARGET)
+    get_target_property(src ${TARGET} SOURCES)
+    if (NOT src MATCHES "cvfserve\\.S")
+        message(FATAL_ERROR "cvframes_controller2(${TARGET}): after cvframes_serve2(${TARGET}) (or use parrotcart_frames(${TARGET} CONTROLLER2))")
+    endif()
+    set(GEN ${CMAKE_CURRENT_BINARY_DIR}/cvframes)
+    target_sources(${TARGET} PRIVATE ${GEN}/controller2/gbkernel.h)
+    target_include_directories(${TARGET} BEFORE PRIVATE ${GEN}/controller2)
+    target_compile_definitions(${TARGET} PRIVATE CVF_CTRL2)
+endfunction()
+
 function(cvpsram_use TARGET)
     target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvpsram.c)
     target_include_directories(${TARGET} PRIVATE ${CVSDK_DIR})
@@ -168,6 +247,8 @@ function(cvpad_use TARGET)
         message(FATAL_ERROR "cvpad_use(${TARGET}) with cvcart_features()'s USB features: PADS there takes its place")
     endif()
     target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c ${CVSDK_DIR}/xinput.c)
+    cvusb_small(${TARGET} ${CVSDK_DIR}/cvpad.c ${CVSDK_DIR}/swpro.c ${CVSDK_DIR}/hidpad.c ${CVSDK_DIR}/xinput.c
+        ${CVSDK_REVC}/midihello/tinyusb_fix/hub.c)
     if (NOT CVPAD_TINYUSB_VENDORED)
         # the pico-sdk's TinyUSB 0.18 (no cvpad_tinyusb.cmake): its hub
         # driver asks for the hub descriptor with wValue 0, which a VIA
@@ -265,6 +346,7 @@ function(cvcart_features TARGET)
             list(APPEND usb_src ${CVSDK_DIR}/cvusb_midi.c)
         endif()
         target_sources(${TARGET} PRIVATE ${usb_src})
+        cvusb_small(${TARGET} ${usb_src})
         target_include_directories(${TARGET} BEFORE PRIVATE ${CVSDK_DIR}/cvusb_tusb)
         target_include_directories(${TARGET} PRIVATE ${CVSDK_DIR})
         target_link_libraries(${TARGET} pico_stdlib hardware_timer)
@@ -309,9 +391,19 @@ function(cvsd_use TARGET)
 endfunction()
 
 function(cvcart_plugin TARGET)
-    cmake_parse_arguments(P "HEAP;XIP" "ID;NAME;VERSION;BY;HOME;ICON;FILE_ICON;FILE;README" "OPENS;USES" ${ARGN})
+    cmake_parse_arguments(P "HEAP;XIP" "ID;NAME;VERSION;BY;HOME;ICON;FILE_ICON;FILE;README;CLOCK;ROOM" "OPENS;USES;NEEDS" ${ARGN})
     if (NOT P_ID OR NOT P_NAME OR NOT P_VERSION)
         message(FATAL_ERROR "cvcart_plugin(${TARGET}): ID, NAME and VERSION are needed")
+    endif()
+    if (DEFINED P_CLOCK AND NOT P_CLOCK STREQUAL "150")
+        if (NOT P_CLOCK STREQUAL "200")
+            message(FATAL_ERROR "cvcart_plugin(${TARGET}): CLOCK ${P_CLOCK}? It is 150 (the default) or 200 (sdk/CLOCK.md)")
+        endif()
+        # the clock, before main(); every file of the plugin sees it (cvclock.h)
+        target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvclock.c)
+        target_compile_definitions(${TARGET} PRIVATE CVCART_CLOCK_MHZ=${P_CLOCK})
+        target_include_directories(${TARGET} PRIVATE ${CVSDK_DIR})
+        target_link_libraries(${TARGET} hardware_clocks pico_runtime_init)
     endif()
     if (NOT P_FILE)
         string(TOUPPER ${TARGET}.CVP P_FILE)
@@ -330,6 +422,9 @@ function(cvcart_plugin TARGET)
     pico_add_map_output(${TARGET})
     pico_add_uf2_output(${TARGET})
     # its RAM stops below the launch block (reserve.ld, cvlaunch.h), and no heap grows into it
+    if (P_ROOM)                                 # (before reserve.ld: its DEFINED() sees only what came before it)
+        target_link_options(${TARGET} PRIVATE -Wl,--defsym=cvcart_room=${P_ROOM})
+    endif()
     target_link_options(${TARGET} PRIVATE ${CVSDK_DIR}/reserve.ld)
     set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS ${CVSDK_DIR}/reserve.ld)
     if (P_XIP)
@@ -354,6 +449,18 @@ function(cvcart_plugin TARGET)
     endif()
     if (P_OPENS)
         list(APPEND args --opens ${P_OPENS})
+    endif()
+    if (P_NEEDS)
+        list(APPEND args --needs ${P_NEEDS})
+        # cvsd_need(), cvsd_need_bad(): only here, so a plugin with no
+        # NEEDS links as it did before them
+        target_sources(${TARGET} PRIVATE ${CVSDK_DIR}/cvneed.c)
+        target_include_directories(${TARGET} PRIVATE ${CVSDK_DIR})
+        set(k 0)
+        foreach(n ${P_NEEDS})              # the defaults, for the plugin's own look (an older menu)
+            target_compile_definitions(${TARGET} PRIVATE "CVPLUGIN_NEED${k}=\"${n}\"")
+            math(EXPR k "${k} + 1")
+        endforeach()
     endif()
     # what cvcart_features() said, and what's given here
     get_target_property(f_uses ${TARGET} CVCART_USES)

@@ -69,11 +69,13 @@ if (NES_CACHE_SPARE)
 endif()
 cvframes_use(nes)
 cvframes_serve2(nes)   # core 1's bus loop acts on two samples of the pins that agree (sdk/cvfserve.S)
+cvframes_controller2(nes)   # the kernel reads controller 2 too: player 2 (cvf_input2)
 cvsd_use(nes)
 cvpsram_use(nes)
 cvpad_use(nes)                              # USB game pads: the port is a host
 pico_enable_stdio_usb(nes 0)
 pico_enable_stdio_uart(nes 0)
-cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION 0.4.14 BY "Parrot Cart"
+cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION 0.5.0 BY "Parrot Cart"
               HOME /NES OPENS .nes USES usb-host psram ICON src/nes_icon.txt FILE_ICON src/nes_file_icon.txt HEAP
+              ROOM 52000           # QuickNES's memory (50,116 bytes for a game with CHR RAM)
               README CART-README.md)

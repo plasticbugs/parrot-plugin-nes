@@ -20,7 +20,9 @@
 // the bottom face button (GP_SOUTH: B on a Nintendo pad) the left fire, the
 // right one (GP_EAST: A) the right fire; the top one (GP_NORTH: X) the
 // keypad's *, the left one (GP_WEST: Y) its #. The pad's own state, all of
-// it, is still cvusb_pad()'s.
+// it, is still cvusb_pad()'s. in.pad is the USB pad that counts: pad 1 (0)
+// unless the plugin sets another, as a two-player game does when somebody
+// swaps the players (cvplayers.h).
 //
 // The screen kernel's reports count once they have come twice in a row
 // (two frames, 33 ms): that rides out a contact's bounce and a bad sample on
@@ -50,13 +52,14 @@ typedef struct {
     // each side's own
     uint8_t console_held;       // the console's controller
     int8_t console_key;
-    uint8_t pad_held;           // USB pad 1, as the console's controller (0 with PADS off)
+    uint8_t pad_held;           // its USB pad, as the console's controller (0 with PADS off)
     int8_t pad_key;
     uint8_t raw[2];             // the screen kernel's last report of each kind, as it came
+    uint8_t pad;                // the USB pad that is player 1's: 0, or what the plugin set (cvplayers.h)
 } cvin_t;
 
 static inline void cvin_init(cvin_t *in) {
-    in->held = in->pressed = in->console_held = in->pad_held = 0;
+    in->held = in->pressed = in->console_held = in->pad_held = in->pad = 0;
     in->key = in->key_pressed = in->console_key = in->pad_key = -1;
     in->raw[0] = in->raw[1] = 0xFF;
 }
@@ -94,13 +97,13 @@ static inline void cvin_frame(cvin_t *in, uint8_t joy, uint8_t fire, uint8_t key
     in->console_key = (int8_t)cvin_decode_key(key);
 }
 
-// Once a frame: USB pad 1 in (with PADS), the two together, and what went down.
+// Once a frame: its USB pad in (with PADS), the two together, and what went down.
 static inline void cvin_update(cvin_t *in) {
     in->pad_held = 0;
     in->pad_key = -1;
 #if CVUSB_PADS
     gamepad_t p;
-    if (cvusb_pad(0, &p)) {
+    if (cvusb_pad(in->pad, &p)) {
         const uint32_t d = cvusb_pad_dirs(&p);
         in->pad_held = (uint8_t)((d & GP_UP ? CVIN_UP : 0) | (d & GP_RIGHT ? CVIN_RIGHT : 0) |
                                  (d & GP_DOWN ? CVIN_DOWN : 0) | (d & GP_LEFT ? CVIN_LEFT : 0) |

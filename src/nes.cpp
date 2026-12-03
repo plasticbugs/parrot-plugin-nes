@@ -13,16 +13,19 @@
 // the PSRAM's alone). QuickNES's tile cache goes there too when the heap
 // hasn't room for it: a CHR ROM's past 8K (twice its size).
 //
-// The controller: joystick = D-pad, left fire = B, right fire = A, # =
-// Start, * = Select. The picture is 192 of the NES's 240 lines at 1:1:
+// The controllers: joystick = D-pad, left fire = B, right fire = A, # =
+// Start, * = Select, the console's first for player 1 and its second for
+// player 2. On the first: the picture is 192 of the NES's 240 lines at 1:1:
 // keypad 2 and 8 move the window up and down, 5 puts it back. Keypad 0
 // switches the scrolling: smooth (the background moves as the NES's does)
 // or by tiles (cut along the NES's tile grid: 8 pixels at a time, but more
 // pictures a second, as the console then holds most cells already).
 //
 // USB game pads (cvpad.h; a Switch Pro Controller or a plain HID pad,
-// through a powered hub on the cart's USB port): the first is player 1,
-// with the console's controller, the second player 2. D-pad or left stick
+// through a powered hub on the cart's USB port): the first is player 1's,
+// the second player 2's, beside the console's controllers, till - held and R
+// pressed makes a pad player 2's or - and L player 1's, and the other one
+// the other's (cvplayers.h). D-pad or left stick
 // = D-pad, the right face button = A and the bottom one = B (where
 // Nintendo puts them), + = Start, - = Select; L and R move the window up
 // and down, ZL puts it back, ZR switches the scrolling.
@@ -38,6 +41,7 @@ extern "C" {
 #include "cvframes.h"
 #include "cvheap.h"
 #include "cvpad.h"
+#include "cvplayers.h"
 #include "cvpsram.h"
 #include "cvsd.h"
 #include "vdp.h"
@@ -265,7 +269,15 @@ static int pad_from_usb(const gamepad_t &g) {
     return pad;
 }
 
+static cvplayers_t players;                 // which player each USB pad is
 static uint32_t last_usb;                   // pad 0's buttons, for the presses
+
+// both of a pair at once (a console's stick and a USB pad): neither, as on a real pad
+static int no_opposites(int pad) {
+    if ((pad & 0x30) == 0x30) pad &= ~0x30;
+    if ((pad & 0xC0) == 0xC0) pad &= ~0xC0;
+    return pad;
+}
 
 static void window_key(int k) {             // 2, 8, 5: the window; 0: the scrolling
     if (k == 2) crop = crop > 8 ? crop - 8 : 0;
@@ -282,10 +294,13 @@ static void game_frame(void) {
         window_key(key == 0x7 ? 2 : key == 0x1 ? 8 : key == 0x3 ? 5 : key == 0xA ? 0 : -1);
         last_key = key;
     }
-    int pad = pad_from(joy, fire, key), pad2 = 0;
+    int pads[2];
+    pads[0] = pad_from(joy, fire, key);
+    cvf_input2(&joy, &fire, &key);
+    pads[1] = pad_from(joy, fire, key);
     gamepad_t g;
     if (cvpad_get(0, &g)) {
-        pad |= pad_from_usb(g);
+        pads[cvplayers_pad(&players, 0, &g)] |= pad_from_usb(g);
         const uint32_t down = g.buttons & ~last_usb;
         if (down & GP_L) window_key(2);
         if (down & GP_R) window_key(8);
@@ -293,10 +308,8 @@ static void game_frame(void) {
         if (down & GP_ZR) window_key(0);
         last_usb = g.buttons;
     } else last_usb = 0;
-    if (cvpad_get(1, &g)) pad2 = pad_from_usb(g);
-    // both of a pair at once (the console's stick and a pad): neither, as on a real pad
-    if ((pad & 0x30) == 0x30) pad &= ~0x30;
-    if ((pad & 0xC0) == 0xC0) pad &= ~0xC0;
+    if (cvpad_get(1, &g)) pads[cvplayers_pad(&players, 1, &g)] |= pad_from_usb(g);
+    const int pad = no_opposites(pads[0]), pad2 = no_opposites(pads[1]);
     bool want = nescv_wants_picture(&enc);
     if (want) {
         memset(scroll_log, 0xFF, sizeof scroll_log);

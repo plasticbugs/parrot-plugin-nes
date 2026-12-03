@@ -2,8 +2,8 @@
 """mkcvp -- make a plugin file (.cvp) for the SD cart's menu.
 
     mkcvp.py IN.uf2 OUT.cvp --id developer.name --name NAME --version 1.0.0
-             [--by DEVELOPER] [--home /FOLDER] [--opens .ext ...]
-             [--uses usb-host,usb-device,psram] [--icon FILE] [--file-icon FILE]
+             [--by DEVELOPER] [--home /FOLDER] [--opens .ext ...] [--needs /PATH ...]
+             [--uses usb-host,usb-device,psram,standalone,dips] [--icon FILE] [--file-icon FILE]
              [--xip] [--readme README.md]
 
 IN is an RP2350 no_flash binary packaged with a relative load map: the .uf2
@@ -31,6 +31,27 @@ with its offset and length in the header at 280 and 284 (docs/plugins.md),
 so the image's SHA-256, and with it the cart's copy in flash, is the same
 with or without one.
 
+--uses standalone: the plugin opens files (--opens) but can also start
+with none, as the Text Editor does with an empty page. The menu then lists
+it with the plugins that open no files, which always run on their own, and
+A starts it. Without it, a plugin that opens files is started only with
+one.
+
+--uses dips: the plugin keeps an arcade board's settings (lib/dips) in
+<name>.dip beside its first --needs file, <name> being that file's default
+name without its extension (/ARCADE/digdug.zip: digdug.dip). From firmware
+1.14 the menu makes that file, 16 zero bytes, in the folder where it found
+the file, before it starts the plugin, so a plugin short of RAM needn't
+carry the code that makes files. It needs --needs.
+
+--needs: files the plugin needs to start (an arcade game's ROMs, a BIOS),
+each by the path it has by default: /ARCADE/dkong.zip. Up to 4, of 47
+characters at most; they go in the header at 288, 48 bytes each
+(docs/plugins.md). From firmware 1.11 the menu finds each one before it
+starts the plugin (the place the person picked it last time, the default
+path, then the places plugins used before) and asks for it if it isn't
+there; the plugin is told where it is (cvlaunch.h, the needs block).
+
 An icon FILE is 8 lines of 8 characters, '#' a pixel and '.' none, as in
 icons.h.
 """
@@ -49,7 +70,8 @@ for _d in (HERE, os.path.join(HERE, "..", "sdk")):     # cvreadme.py: beside thi
 
 HDR = 512
 API = 1                                    # plugins.h's CVP_API
-FLAGS = {"usb-host": 1, "usb-device": 2, "psram": 4}
+NEEDS_AT, NEEDS, NEED_LEN = 288, 4, 48     # plugins.h's CVP_NEEDS_AT...
+FLAGS = {"usb-host": 1, "usb-device": 2, "psram": 4, "standalone": 8, "dips": 16}   # plugins.h's CVP_F_*
 UF2_MAGIC = (0x0A324655, 0x9E5D5157, 0x0AB16F30)
 FAMILY_ABSOLUTE = 0xE48BFF57               # RP2350-E10's workaround block: not part of the image
 
@@ -183,6 +205,7 @@ def main():
     ap.add_argument("--by", default="", help="the developer, as the menu shows it")
     ap.add_argument("--home", default="", help="its folder on the card (/NES)")
     ap.add_argument("--opens", nargs="*", default=[], help="extensions it opens (.nes)")
+    ap.add_argument("--needs", nargs="*", default=[], help="files it needs, by their default paths (/ARCADE/dkong.zip)")
     ap.add_argument("--uses", default="", help="comma-separated: " + ", ".join(FLAGS))
     ap.add_argument("--icon", help="its icon (8x8 text)")
     ap.add_argument("--file-icon", help="its files' icon (8x8 text)")
@@ -196,11 +219,20 @@ def main():
         sys.exit(f"--version {a.version!r}: major.minor.patch")
     if len(a.opens) > 8 or any(not re.fullmatch(r"\.[A-Za-z0-9]{1,7}", e) for e in a.opens):
         sys.exit("--opens: up to 8 extensions, each a dot and 1-7 letters or digits")
+    for n in a.needs:
+        name = n.rsplit("/", 1)[-1]
+        if (not n.startswith("/") or len(n) > NEED_LEN - 1 or not name or name in (".", "..") or "//" in n
+                or any(not 32 <= ord(c) < 127 for c in n)):
+            sys.exit(f"--needs {n!r}: a path from the top folder, /FOLDER/name.ext, {NEED_LEN - 1} characters at most (ASCII)")
+    if len(a.needs) > NEEDS or len({n.lower() for n in a.needs}) != len(a.needs):
+        sys.exit(f"--needs: up to {NEEDS} paths, each once")
     flags = 0
     for u in filter(None, a.uses.split(",")):
         if u not in FLAGS:
             sys.exit(f"--uses {u!r}: one of {', '.join(FLAGS)}")
         flags |= FLAGS[u]
+    if flags & FLAGS["dips"] and not a.needs:
+        sys.exit("--uses dips: the settings file goes beside the first --needs file, so it needs one")
 
     base, img = uf2_image(a.uf2)
     why = check_movable(a.uf2, base, img, a.xip)
@@ -219,13 +251,15 @@ def main():
     struct.pack_into("<I", h, 260, flags)
     h[264:272] = icon(a.icon)
     h[272:280] = icon(a.file_icon)
+    for k, n in enumerate(a.needs):
+        h[NEEDS_AT + NEED_LEN * k : NEEDS_AT + NEED_LEN * (k + 1)] = field(n, NEED_LEN, "--needs")
     text = readme(a.readme)
     if text:                               # after the image: offset from the file's start, length
         struct.pack_into("<II", h, 280, HDR + len(img), len(text))
     with open(a.out, "wb") as f:
         f.write(h + img + text)
     print(f"{a.out}: {a.name} {a.version} ({a.id}), image {len(img)} bytes from {base:#x}" +
-          (f", README {len(text)} bytes" if text else ""))
+          (f", README {len(text)} bytes" if text else "") + (f", needs {' '.join(a.needs)}" if a.needs else ""))
 
 
 if __name__ == "__main__":

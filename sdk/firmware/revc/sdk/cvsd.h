@@ -32,7 +32,7 @@ typedef struct {
     uint32_t rd_sectors, rd_errors, wr_sectors, wr_errors;
 } cvsd_info_t;
 
-bool cvsd_card_in(void);        // the detect switch (after cvsd_init's pin setup)
+bool cvsd_card_in(void);        // the detect switch (it sets up the card's pins itself: fine before cvsd_init())
 bool cvsd_init(void);
 // The card as the firmware before this one left it (the menu, which chained
 // here; or a plugin, which rebooted into the menu): still started and in SPI
@@ -55,6 +55,22 @@ static inline void cvsd_launched_file(const cvl_t *b, fs_file_t *f) {
     f->first_clus = b->file_clus;
     f->contig = b->file_contig;
 }
+
+// ---- the files the plugin needs (firmware 1.11) --------------------------------------
+// cvplugin()'s NEEDS: files the plugin needs to start (an arcade set, a
+// BIOS), each by its default path ("/ARCADE/dkong.zip"). The menu finds
+// each one before it starts the plugin, asking for it if it isn't where it
+// was (cvlaunch.h's needs block, needs.h in the menu). Need k (NEEDS' order)
+// as the menu found it: its path, and the file as fsro has it (*f, for
+// fs_open(); f may be NULL). NULL from a menu before 1.11, or with no
+// launch block (the simulator, unless it's given one): look where the
+// plugin always has, its default path first. Both are in cvneed.c, which
+// cvcart_plugin() builds in for a plugin with NEEDS.
+const char *cvsd_need(int k, fs_file_t *f);
+// Need k's file was the wrong one (the game's ROMs aren't in it): before
+// going back to the menu, which then asks for another the next time the
+// plugin starts. (Nothing if the menu gave none.)
+void cvsd_need_bad(int k);
 
 // The launch block's file (b->path non-empty): the card mounted on fs (with
 // writes if writable), then the file opened by its first cluster, size and
