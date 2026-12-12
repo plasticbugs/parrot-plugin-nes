@@ -374,6 +374,10 @@ void cvf_start(const cvf_config_t *c) {
     for (uint p = PD_SHIFT; p < PD_SHIFT + 8; p++)
         gpio_init(p);                       // outputs only once watch() sees the console
     gpio_init(LED_PIN);
+    // 1.18: the menu's light off. The LED's output enable held off by its
+    // override, so watch() lights nothing (and is as it was).
+    if (cvl_light_off(CVL_BLOCK))
+        hw_set_bits(&io_bank0_hw->io[LED_PIN].ctrl, GPIO_OVERRIDE_LOW << IO_BANK0_GPIO0_CTRL_OEOVER_LSB);
     build_luts();
     memset(fixed_ram, perm_lut[0xC7], sizeof fixed_ram);
     for (uint32_t a = 0; a < c->kernel_len && a < BANK; a++) fixed_ram[bindex(a)] = perm_lut[c->kernel[a]];

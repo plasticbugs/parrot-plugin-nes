@@ -4,11 +4,12 @@
 //
 //   the port            here: host or device, and the choice between them
 //                       (the SCUMM plugin's usb_choose(), without its wait)
-//   PADS                cvpad.c, swpro.c, hidpad.c, xinput.c, as cvpad_use()
-//                       has them; built with CVUSB, cvpad.c leaves the port
-//                       and its timer to this file and gets the HID
-//                       interfaces that aren't a keyboard's or a mouse's,
-//                       and the Xbox pads' (its own class driver)
+//   PADS                cvpad.c, swpro.c, sw2pro.c, hidpad.c, xinput.c, as
+//                       cvpad_use() has them; built with CVUSB, cvpad.c
+//                       leaves the port and its timer to this file and gets
+//                       the HID interfaces that aren't a keyboard's or a
+//                       mouse's, the Xbox pads' and the Switch 2 Pro's
+//                       vendor interface (its own class drivers)
 //   KEYBOARD, MOUSE     here, with cvusb_keys.c reading the reports (the
 //                       SCUMM plugin's usbinput.c)
 //   MIDI_IN             cvusb_midih.c (PSG Synth's midi_host.c)

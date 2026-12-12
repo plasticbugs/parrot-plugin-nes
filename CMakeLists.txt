@@ -75,7 +75,7 @@ cvpsram_use(nes)
 cvpad_use(nes)                              # USB game pads: the port is a host
 pico_enable_stdio_usb(nes 0)
 pico_enable_stdio_uart(nes 0)
-cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION 0.5.0 BY "Parrot Cart"
+cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION 0.5.1 BY "Parrot Cart"
               HOME /NES OPENS .nes USES usb-host psram ICON src/nes_icon.txt FILE_ICON src/nes_file_icon.txt HEAP
               ROOM 52000           # QuickNES's memory (50,116 bytes for a game with CHR RAM)
               README CART-README.md)

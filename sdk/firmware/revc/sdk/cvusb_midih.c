@@ -92,7 +92,7 @@ static void mh_close(uint8_t daddr) {
 }
 
 // TinyUSB takes the application's drivers as one array: with PADS, cvpad.c's
-// for Xbox pads (cvpad_xi.h) goes beside this one
+// for the Switch 2 Pro and Xbox pads (cvpad_xi.h) go beside this one
 static usbh_class_driver_t const drivers[] = {
     {
         .name = "MIDI",
@@ -104,7 +104,7 @@ static usbh_class_driver_t const drivers[] = {
         .close = mh_close,
     },
 #if CVUSB_PADS
-    CVPAD_XI_DRIVER,
+    CVPAD_DRIVERS,
 #endif
 };
 

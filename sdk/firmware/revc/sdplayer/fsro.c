@@ -312,10 +312,35 @@ int fs_dir_open_path(fs_t *fs, fs_dir_t *d, const char *path) {
 }
 
 // ---- files --------------------------------------------------------------------
+// A file in more runs than the table holds (fs_open found run FS_MAX_EXT + 1):
+// the chain followed again from the start, keeping every 2^ck_shift-th
+// cluster, the fewest gaps that fit FS_MAX_CK. fs_lba finds the rest in the
+// FAT (walk_lba).
+static int open_chain(fs_t *fs, uint32_t c, uint32_t nclus) {
+    uint32_t sh = 0, prev = 0, runs = 0;
+    while ((nclus - 1) >> sh >= FS_MAX_CK) sh++;
+    fs->next = 0;                          // (ck takes the table's place)
+    fs->chain = true;
+    fs->ck_shift = sh;
+    for (uint32_t i = 0; i < nclus; i++) {
+        if (!c) { fs->chain = false; fs->nsec = 0; return FS_ECHAIN; }
+        if (!(i & ((1u << sh) - 1))) fs->ck[i >> sh] = c;
+        if (!i || c != prev + 1) runs++;
+        prev = c;
+        if (i + 1 < nclus) c = next_clus(fs, c);
+    }
+    fs->pieces = runs;
+    fs->w_ci = 0;
+    fs->w_clus = fs->ck[0];
+    return FS_OK;
+}
+
 int fs_open(fs_t *fs, const fs_file_t *f) {
     if (f->is_dir) return FS_ENOFILE;
     fs->next = 0;
     fs->cursor = 0;
+    fs->chain = false;
+    fs->pieces = 0;
     fs->nsec = (uint32_t)((f->size + 511) / 512);
     uint32_t nclus = (fs->nsec + (1u << fs->spc_shift) - 1) >> fs->spc_shift;
     if (!nclus || f->size >> 32) return FS_ENOFILE;
@@ -324,7 +349,7 @@ int fs_open(fs_t *fs, const fs_file_t *f) {
     if (f->contig) {
         if (c - 2 + nclus > fs->nclus) return FS_ECHAIN;
         fs->ext[0] = (fs_ext_t){0, clus_lba(fs, c), nclus};
-        fs->next = 1;
+        fs->next = fs->pieces = 1;
         return FS_OK;
     }
     for (uint32_t i = 0; i < nclus; i++) {
@@ -333,12 +358,27 @@ int fs_open(fs_t *fs, const fs_file_t *f) {
         uint32_t lba = clus_lba(fs, c);
         if (x && x->lba + (x->n << fs->spc_shift) == lba) x->n++;
         else {
-            if (fs->next == FS_MAX_EXT) return FS_EFRAG;
+            if (fs->next == FS_MAX_EXT) return open_chain(fs, f->first_clus, nclus);
             fs->ext[fs->next++] = (fs_ext_t){i, lba, 1};
         }
         if (i + 1 < nclus) c = next_clus(fs, c);
     }
+    fs->pieces = (uint32_t)fs->next;
     return FS_OK;
+}
+
+// chain: file cluster ci, from the last one looked up if that is on the way,
+// else from the kept cluster before it, following the FAT. (Not inlined: the
+// table's path in fs_lba compiles as it did.)
+static uint32_t __attribute__((noinline)) walk_lba(fs_t *fs, uint32_t sec, uint32_t ci) {
+    uint32_t at = ci >> fs->ck_shift << fs->ck_shift, c;
+    if (fs->w_ci <= ci && fs->w_ci >= at) { at = fs->w_ci; c = fs->w_clus; }
+    else c = fs->ck[ci >> fs->ck_shift];
+    for (; at < ci; at++)
+        if (!(c = next_clus(fs, c))) return 0;
+    fs->w_ci = ci;
+    fs->w_clus = c;
+    return clus_lba(fs, c) + (sec & ((1u << fs->spc_shift) - 1));
 }
 
 uint32_t fs_lba(fs_t *fs, uint32_t sec) {
@@ -347,7 +387,7 @@ uint32_t fs_lba(fs_t *fs, uint32_t sec) {
     int k = (int)fs->cursor;
     if (k >= fs->next || fs->ext[k].fclus > ci) k = 0;
     while (k < fs->next && ci >= fs->ext[k].fclus + fs->ext[k].n) k++;
-    if (k == fs->next) return 0;
+    if (k == fs->next) return fs->chain ? walk_lba(fs, sec, ci) : 0;
     fs->cursor = (uint32_t)k;
     return fs->ext[k].lba + ((ci - fs->ext[k].fclus) << fs->spc_shift) + (sec & ((1u << fs->spc_shift) - 1));
 }
@@ -1138,6 +1178,101 @@ int fs_delete(fs_t *fs, const char *dirpath, const uint16_t *name, int n) {
     if ((r = free_chain(fs, first, &freed, &low))) return r;
     return fs->type == FS_FAT32 ? fsinfo_freed(fs, freed, low) : FS_OK;
     #undef sc
+}
+
+// ---- renaming a file (in its folder)
+// The old entries are marked deleted first, then the new ones written, as
+// fs_create writes them but with the old file's clusters, size, attributes
+// and times. A write cut short between the two leaves clusters marked used
+// that no file owns (as a cut delete does), never two names for one file.
+int fs_rename(fs_t *fs, const char *dirpath, const uint16_t *name, int n, const uint16_t *to, int nto) {
+    if (n < 1 || n > 255 || nto < 1 || nto > 255) return FS_ENAME;
+    for (int i = 0; i < nto; i++)
+        if (to[i] < 0x20 || (to[i] < 128 && strchr("\"*/:<>?\\|", to[i]))) return FS_ENAME;
+    static pos_t old_pos[RUN_MAX];
+    static uint8_t old_set[RUN_MAX * 32];
+    static uint16_t map[256];
+    scan_t *sc = &w_sc;
+    memset(sc, 0, sizeof *sc);
+    sc->name = name;
+    sc->n = n;
+    memset(sc->sfn, 0xFF, sizeof sc->sfn);
+    fs_file_t dir, parent;
+    int r = find_dir(fs, dirpath, &dir, &parent);
+    if (r || (r = scan(fs, &dir, sc))) return r;
+    if (!sc->found) return FS_ENOFILE;
+    if (sc->file.is_dir) return FS_ENAME;  // a folder: not this
+    if (!fs->write) return FS_ENOWRITE;
+    const int nold = sc->nset;
+    if (fs->type == FS_EXFAT) {
+        if (nold < 3 || nold != sc->set[1] + 1 || sc->set[32] != 0xC0) return FS_ECHAIN;
+    } else if (!nold || sc->set[(nold - 1) * 32 + 11] == 0x0F)
+        return FS_ECHAIN;                  // (the short-name entry must be in the set)
+    memcpy(old_set, sc->set, (size_t)nold * 32);
+    memcpy(old_pos, sc->setpos, sizeof old_pos[0] * (size_t)nold);
+    // the new name: not there, and a run of entries for it
+    memset(sc, 0, sizeof *sc);
+    sc->name = to;
+    sc->n = nto;
+    sc->need = fs->type == FS_EXFAT ? 2 + (nto + 14) / 15 : (nto + 12) / 13 + 1;
+    if (sc->need > RUN_MAX) return FS_ENAME;
+    if (fs->type != FS_EXFAT) make_sfn(sc->sfn, to, nto);
+    else memset(sc->sfn, 0xFF, sizeof sc->sfn);
+    if ((r = scan(fs, &dir, sc))) return r;
+    if (sc->found) return FS_ENAME;        // taken (or the same name in another case)
+    if (fs->type == FS_EXFAT && ((r = ex_meta(fs)) || (r = upcase_map(fs, map)))) return r;
+    const int need = sc->need;
+    uint8_t *ents = w_ents;
+    memset(ents, 0, sizeof w_ents);
+    if (fs->type == FS_EXFAT) {
+        uint16_t hash = 0;
+        for (int i = 0; i < nto; i++) {
+            uint16_t u = to[i] < 256 ? map[to[i]] : to[i];
+            hash = (uint16_t)(((hash & 1) ? 0x8000 : 0) + (hash >> 1) + (u & 0xFF));
+            hash = (uint16_t)(((hash & 1) ? 0x8000 : 0) + (hash >> 1) + (u >> 8));
+        }
+        uint8_t *f = ents, *st = ents + 32;
+        memcpy(f, old_set, 32);            // the File entry: attributes, times
+        f[1] = (uint8_t)(need - 1);
+        memcpy(st, old_set + 32, 32);      // the Stream entry: flags, sizes, first cluster
+        st[3] = (uint8_t)nto;
+        st16(st + 4, hash);
+        for (int i = 2; i < need; i++) {
+            uint8_t *e = ents + i * 32;
+            e[0] = 0xC1;
+            for (int c = 0; c < 15; c++) {
+                int p = (i - 2) * 15 + c;
+                st16(e + 2 + 2 * c, p < nto ? to[p] : 0);
+            }
+        }
+        st16(f + 2, set_sum(ents, need));
+    } else {
+        int d = 1;                         // the short name's tail: the first digit not taken
+        while (d <= 9 && sc->tails >> d & 1) d++;
+        if (d > 9) return FS_ENAME;
+        sc->sfn[7] = (uint8_t)('0' + d);
+        int nl = need - 1;
+        uint8_t sum = sfn_sum(sc->sfn);
+        static const uint8_t off[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+        for (int i = 0; i < nl; i++) {    // entry i holds piece nl - i (the last piece first)
+            uint8_t *e = ents + i * 32;
+            int seq = nl - i;
+            e[0] = (uint8_t)(seq | (i == 0 ? 0x40 : 0));
+            e[11] = 0x0F;
+            e[13] = sum;
+            for (int c = 0; c < 13; c++) {
+                int p = (seq - 1) * 13 + c;
+                st16(e + off[c], p < nto ? to[p] : p == nto ? 0 : 0xFFFF);
+            }
+        }
+        uint8_t *e = ents + nl * 32;
+        memcpy(e, old_set + (nold - 1) * 32, 32);   // the short-name entry: clusters, size, times
+        memcpy(e, sc->sfn, 11);
+        e[12] = 0;                         // (no lower-case flags: the long name has the case)
+    }
+    if ((r = room(fs, &dir, &parent, sc))) return r;
+    if ((r = unmark(fs, old_pos, nold))) return r;
+    return put_entries(fs, sc->run, need, ents, fs->type == FS_EXFAT);
 }
 
 #ifdef FSRO_TEST

@@ -354,6 +354,10 @@ void cvk_start(const cvk_config_t *c) {
     for (uint p = PD_SHIFT; p < PD_SHIFT + 8; p++)
         gpio_init(p);                       // outputs only once watch() sees the console
     gpio_init(LED_PIN);
+    // 1.18: the menu's light off. The LED's output enable held off by its
+    // override, so watch() lights nothing (and is as it was).
+    if (cvl_light_off(CVL_BLOCK))
+        hw_set_bits(&io_bank0_hw->io[LED_PIN].ctrl, GPIO_OVERRIDE_LOW << IO_BANK0_GPIO0_CTRL_OEOVER_LSB);
     memcpy(rom_ram, c->image, sizeof rom_ram);
     mailbox_setup(c->addr_line, c->data_bit);
     memset(handoff_ram, perm_lut[0xC7], sizeof handoff_ram);

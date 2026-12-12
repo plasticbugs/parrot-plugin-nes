@@ -16,8 +16,9 @@ void cvpad_hid_umount_cb(uint8_t daddr, uint8_t idx);
 void cvpad_hid_report_received_cb(uint8_t daddr, uint8_t idx, uint8_t const *r, uint16_t len);
 void cvpad_hid_report_failed_cb(uint8_t daddr, uint8_t idx, xfer_result_t result);
 void cvpad_poll(uint32_t now_us);
-// (and its class driver for Xbox pads, cvpad_xi.h: TinyUSB gets it from
-// cvpad.c, or with MIDI_IN from cvusb_midih.c beside MIDI's)
+// (and its class drivers for the Switch 2 Pro and Xbox pads, cvpad_xi.h:
+// TinyUSB gets them from cvpad.c, or with MIDI_IN from cvusb_midih.c beside
+// MIDI's)
 
 // cvusb_midih.c (MIDI_IN): the host's MIDI device. In cvusb's task, but
 // room() and send(), from the loop with interrupts off. room(): packets
