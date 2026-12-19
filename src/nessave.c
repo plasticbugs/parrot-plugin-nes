@@ -1,4 +1,4 @@
-// nessave.c -- the .sav and its journal (nessave.h)
+// nessave.c -- the .sav, the .state and their journal (nessave.h)
 #include <stdio.h>
 #include <string.h>
 
@@ -39,8 +39,9 @@
 #define ERRORS_MAX  8                   // failed writes before it stops trying
 #define EXIT_US     2000000             // the way back's writes stop after 2 s (its limit is 3)
 
-// The PSRAM's part (nessave.h). The sectors a write sends are kept there as
-// they go out (P_STAGE, uncached, a word at a time); the rest through the cache.
+// The PSRAM's part (nessave.h). A .sav's sectors are kept there as they go
+// out (P_STAGE, uncached, a word at a time, so the game's ROM keeps the XIP
+// cache); the rest goes through the cache, but for the file system's copy.
 #define P_STAGE     (NSV_PSRAM_AT)                  // JNL_DATA sectors
 #define P_JLBA      (NSV_PSRAM_AT + 0x8000)         // the journal's sectors on the card
 #define P_SLBA      (P_JLBA + 0x200)                // the .sav's
@@ -48,7 +49,21 @@
 #define P_PATH      (P_JLBA + 0x600)                // the .sav's path, as fs_find takes it
 #define P_FOLDER    (P_JLBA + 0x700)                // the ROM's folder
 #define P_NAME      (P_JLBA + 0x800)                // the .sav's name, UTF-16 (FS_LNAME of them)
+#define P_TLBA      (P_JLBA + 0xA00)                // the .state's sectors
+#define P_TPATH     (P_JLBA + 0xB00)                // its path
+#define P_TNAME     (P_JLBA + 0xC00)                // its name
+#define P_RNAME     (P_JLBA + 0xE00)                // the ROM's name
+#define P_LAUNCH    (P_JLBA + 0x1000)               // the ROM's path, as the menu gave it
+#define P_SFILE     (NSV_STATE_AT - SEC)            // the .state as it goes to the card: a header, the state
+#define P_FS        (NSV_PSRAM_AT + 0x18000)        // the file system, kept for the .state to be made later
 #define PS(type, at) ((type *)(void *)(CVPSRAM_CACHED + (at)))
+_Static_assert(P_RNAME + 2 * FS_LNAME <= P_LAUNCH && P_LAUNCH + 256 <= P_SFILE && P_SFILE + JNL_DATA * SEC <= P_FS,
+               "the PSRAM's part");
+_Static_assert(P_FS + sizeof(fs_t) <= NSV_PSRAM_AT + NSV_PSRAM_SIZE, "the PSRAM's part");
+
+#ifndef NES_VERSION
+#define NES_VERSION "dev"                           // (the Mac's builds)
+#endif
 
 // ---- the journal's header ------------------------------------------------------------
 #define J_MAGIC     "NESJNL1"
@@ -68,6 +83,22 @@ typedef struct {
 } jhdr_t;
 _Static_assert(sizeof(jhdr_t) == SEC, "a journal header is a sector");
 
+// ---- the .state's first sector -----------------------------------------------------
+#define S_MAGIC     "NESSTATE"
+#define S_FORMAT    1                   // what follows: QuickNES's Nes_State as it lies in memory
+static const char version[16] = NES_VERSION;
+typedef struct {
+    char magic[8];
+    char version[16];                   // the plugin's (a state from another doesn't load)
+    uint32_t format, size;              // the state's layout and bytes
+    uint32_t rom_sum;                   // the ROM file's sum: which game
+    uint32_t data_sum;                  // the sectors after this one
+    int16_t crop, quantum;              // the window
+    uint8_t spare[SEC - 48];
+    uint32_t sum;                       // the 508 bytes before it
+} shdr_t;
+_Static_assert(sizeof(shdr_t) == SEC, "a .state's header is a sector");
+
 // ---- what it keeps -------------------------------------------------------------------
 // a file it writes: where it is, its sectors on the card, its path
 typedef struct {
@@ -79,6 +110,12 @@ static const char *why = "";
 static uint8_t *ram;                    // QuickNES's battery RAM, at the .sav's place in it
 static uint32_t nsec;                   // the .sav's sectors
 static file_t sav = {0, 0, P_SLBA, P_PATH};
+static file_t state = {0, 0, P_TLBA, P_TPATH};
+static uint32_t rom_sum;
+static uint32_t rom_clus;               // the ROM file's first cluster
+static int name_stem;                   // the ROM's name before its extension (0: no name)
+static bool named, looked;              // rom_name() done; the journal and the .state looked for
+static bool ro_folder;                  // the ROM's folder is read-only: nothing made there
 static uint32_t card_sum[SAV_SECS];     // each sector as the card has it
 static uint32_t seen_sum[SAV_SECS];     // and as it was last looked at
 static uint32_t changed_at[SAV_SECS];   // the frame it was last seen to change
@@ -93,6 +130,7 @@ typedef struct {
     const file_t *f;
     int kind, n, step, steps;
     bool journal;
+    uint32_t stage_at;                  // the sectors: at P_STAGE (0) or here, in order (cached)
     uint32_t data_sum, waited;
     uint8_t idx[JNL_DATA];
     uint32_t old_sum[SAV_SECS], new_sum[SAV_SECS];
@@ -116,6 +154,10 @@ static uint32_t nsum(const uint8_t *p, uint32_t n, uint32_t h) {
 #define SEED_SECTOR 0x5341564Eu
 #define SEED_DATA   0x4A4E4C44u
 #define SEED_HDR    0x4A4E4C48u
+#define SEED_SHDR   0x53544148u
+#define SEED_STATE  0x53544144u
+
+uint32_t nsv_sum(const void *p, uint32_t n, uint32_t h) { return nsum((const uint8_t *)p, n, h); }
 
 static uint32_t bytes_of(uint32_t size, uint32_t i) {   // the file's bytes in its sector i
     uint32_t left = size - i * SEC;
@@ -133,6 +175,10 @@ static void stage_put(int k, const uint8_t *src) {
     }
 }
 static void stage_get(int k, uint8_t *dst) {
+    if (tx.stage_at) {
+        memcpy(dst, PS(uint8_t, tx.stage_at + k * SEC), SEC);
+        return;
+    }
     volatile uint32_t *s = CVPSRAM_UNCACHED + (P_STAGE + k * SEC) / 4;
     for (int i = 0; i < SEC / 4; i++) {
         uint32_t w = s[i];
@@ -198,10 +244,11 @@ static bool put_hdr(uint32_t status) {
 // ---- a write, a step at a time ----------------------------------------------------------
 // Through the journal: its data sectors, its header (pending), the file's
 // sectors, its header (done). Without one: the file's sectors alone.
-static void start_tx(const file_t *f, int kind, int n, uint32_t data) {
+static void start_tx(const file_t *f, int kind, int n, uint32_t data, uint32_t stage_at) {
     tx.f = f;
     tx.kind = kind;
     tx.n = n;
+    tx.stage_at = stage_at;
     tx.step = 0;
     tx.journal = st.journal;
     tx.steps = tx.journal ? 2 * n + 2 : n;
@@ -228,7 +275,7 @@ static bool begin(void) {
         n++;
     }
     if (!n) return false;
-    start_tx(&sav, K_SAV, n, data);
+    start_tx(&sav, K_SAV, n, data, 0);
     TRACE("nsv %u: write %d sectors (%s):", (unsigned)frame, n, tx.journal ? "journal" : "no journal");
     for (int j = 0; j < n; j++) TRACE(" %u", (unsigned)tx.idx[j]);
     TRACE("\n");
@@ -381,6 +428,7 @@ static void mark_done(void) {
 // half written, then the rest old: anything else (the file changed on a
 // computer since) is left alone.
 static void replay(fs_t *fs) {
+    tx.stage_at = 0;                    // (its sectors: at P_STAGE)
     if (!cvsd_read(jlba(0), secbuf)) return;
     jhdr_t *h = PS(jhdr_t, P_HDR);
     memcpy(h, secbuf, SEC);
@@ -454,18 +502,20 @@ static int utf16(const char *s, uint16_t *out) {
     return n;
 }
 
-// /NES/Saves.jnl, found or made (and /NES with it), and any write it holds put right
-static void journal_open(fs_t *fs) {
+// /NES/Saves.jnl found (and any write it holds put right), or made (and
+// /NES with it) when `make`
+static void journal_open(fs_t *fs, bool make) {
     uint16_t nm[12];
     fs_file_t d, f;
     bool made;
     int n = utf16("NES", nm);
-    if (fs_mkdir(fs, "/", nm, n, &d, &made) != FS_OK || (d.attr & FS_A_RDONLY)) return;
+    if (make ? fs_mkdir(fs, "/", nm, n, &d, &made) != FS_OK : fs_find(fs, "/NES", &d) != FS_OK) return;
+    if (!d.is_dir || (d.attr & FS_A_RDONLY)) return;
     pump();
     n = utf16("Saves.jnl", nm);
     int r = fs_create(fs, "/NES", nm, n, 0, &f, &made);     // (size 0: only if it's there)
     pump();
-    if (r == FS_ENOFILE && room_for(fs, JNL_SECS * SEC)) {
+    if (r == FS_ENOFILE && make && room_for(fs, JNL_SECS * SEC)) {
         r = fs_create(fs, "/NES", nm, n, JNL_SECS * SEC, &f, &made);
         pump();
     }
@@ -483,17 +533,19 @@ static void journal_open(fs_t *fs) {
     st.journal = true;
 }
 
-// The .sav's folder, name (the ROM's, with .sav for its extension) and the
-// path the journal names it by. False if the name won't do.
-static bool sav_name(fs_t *fs, const cvl_t *b, int *len) {
-    const char *slash = strrchr(b->path, '/');
-    const size_t d = slash ? (size_t)(slash - b->path) : 0;
+// The ROM's folder (P_FOLDER) and full name (P_RNAME, UTF-16), and where its
+// extension starts (name_stem; 0 if there's no name). And whether the folder
+// is read-only (fsro would make files there all the same).
+static void rom_name(fs_t *fs) {
+    const char *path = PS(char, P_LAUNCH);
+    const char *slash = strrchr(path, '/');
+    const size_t d = slash ? (size_t)(slash - path) : 0;
     char *folder = PS(char, P_FOLDER);
-    memcpy(folder, b->path, d);
+    memcpy(folder, path, d);
     folder[d] = 0;
-    uint16_t *nm = PS(uint16_t, P_NAME);
-    const char *rom = slash ? slash + 1 : b->path;
-    int n = b->file_clus ? fs_name16(fs, d ? folder : "/", b->file_clus, nm, FS_LNAME - 1) : -1;
+    uint16_t *nm = PS(uint16_t, P_RNAME);
+    const char *rom = slash ? slash + 1 : path;
+    int n = rom_clus ? fs_name16(fs, d ? folder : "/", rom_clus, nm, FS_LNAME - 1) : -1;
     if (n <= 0)
         for (n = 0; rom[n] && n < FS_LNAME - 1; n++) nm[n] = (uint8_t)rom[n];
     int stem = n;
@@ -502,41 +554,63 @@ static bool sav_name(fs_t *fs, const cvl_t *b, int *len) {
             stem = i;
             break;
         }
-    if (stem + 4 > FS_LNAME - 1 || d + 1 + (size_t)stem + 4 > 255) return false;
-    nm[stem] = '.';
-    nm[stem + 1] = 's';
-    nm[stem + 2] = 'a';
-    nm[stem + 3] = 'v';
-    *len = stem + 4;
-    char *path = PS(char, P_PATH);
+    name_stem = d + 1 + (size_t)stem + 6 <= 255 && stem + 6 < FS_LNAME ? stem : 0;
+    fs_file_t f;
+    ro_folder = d && fs_find(fs, folder, &f) == FS_OK && (f.attr & FS_A_RDONLY);
+    named = true;
+}
+
+// The ROM's name with another extension: the name at name_at (UTF-16), the
+// path the journal names it by at path_at. Its length.
+static int file_name(const char *ext, uint32_t name_at, uint32_t path_at) {
+    uint16_t *nm = PS(uint16_t, name_at);
+    memcpy(nm, PS(uint16_t, P_RNAME), 2 * (size_t)name_stem);
+    int len = name_stem;
+    nm[len++] = '.';
+    for (; *ext; ext++) nm[len++] = (uint8_t)*ext;
+    const char *folder = PS(char, P_FOLDER);
+    const size_t d = strlen(folder);
+    char *path = PS(char, path_at);
     memset(path, 0, 256);
     memcpy(path, folder, d);
     path[d] = '/';
-    for (int i = 0; i < *len; i++) path[d + 1 + i] = nm[i] < 128 ? (char)nm[i] : '?';   // as fs_find reads a name
+    for (int i = 0; i < len; i++) path[d + 1 + i] = nm[i] < 128 ? (char)nm[i] : '?';   // as fs_find reads a name
+    return len;
+}
+
+static const char *dir_of(void) {
+    const char *folder = PS(char, P_FOLDER);
+    return folder[0] ? folder : "/";
+}
+
+// a file found or made: its sectors' LBAs (n of them) at f->lba_at
+static bool map_file(fs_t *fs, fs_file_t *e, file_t *f, uint32_t n) {
+    if (fs_open(fs, e) != FS_OK) return false;
+    uint32_t *t = PS(uint32_t, f->lba_at);
+    for (uint32_t i = 0; i < n; i++)
+        if (!(t[i] = fs_lba(fs, i))) return false;
+    f->clus = e->first_clus;
+    f->size = (uint32_t)e->size;
     return true;
 }
 
-static void sav_open(fs_t *fs, const cvl_t *b) {
-    int n;
-    if (!sav_name(fs, b, &n)) {
+static void sav_open(fs_t *fs) {
+    if (!name_stem) {
         why = "name";
         return;
     }
-    const char *folder = PS(char, P_FOLDER);
-    const char *dir = folder[0] ? folder : "/";
+    const int n = file_name("sav", P_NAME, P_PATH);
     const uint16_t *nm = PS(uint16_t, P_NAME);
-    bool ro_folder = false;
     fs_file_t f;
-    if (folder[0] && fs_find(fs, folder, &f) == FS_OK && (f.attr & FS_A_RDONLY)) ro_folder = true;
     bool made = false;
-    int r = fs_create(fs, dir, nm, n, 0, &f, &made);    // (size 0: only if it's there)
+    int r = fs_create(fs, dir_of(), nm, n, 0, &f, &made);    // (size 0: only if it's there)
     pump();
     if (r == FS_ENOFILE) {
         if (ro_folder) {
             why = "ro";
             return;
         }
-        r = room_for(fs, st.size) ? fs_create(fs, dir, nm, n, st.size, &f, &made) : FS_EFULL;
+        r = room_for(fs, st.size) ? fs_create(fs, dir_of(), nm, n, st.size, &f, &made) : FS_EFULL;
         pump();
     }
     if (r != FS_OK) {
@@ -557,18 +631,11 @@ static void sav_open(fs_t *fs, const cvl_t *b) {
         why = "size";
         return;
     }
-    if (fs_open(fs, &f) != FS_OK) {
+    if (!map_file(fs, &f, &sav, nsec)) {
         why = "open";
         return;
     }
-    uint32_t *t = PS(uint32_t, P_SLBA);
-    for (uint32_t i = 0; i < nsec; i++)
-        if (!(t[i] = fs_lba(fs, i))) {
-            why = "open";
-            return;
-        }
-    sav.clus = f.first_clus;
-    sav.size = (uint32_t)f.size;
+    const uint32_t *t = PS(uint32_t, P_SLBA);
     for (uint32_t i = 0; i < nsec; i++) {
         const uint32_t k = bytes_of(st.size, i);
         if (made) {                     // a new .sav: the RAM as QuickNES starts it
@@ -598,15 +665,53 @@ static void sav_open(fs_t *fs, const cvl_t *b) {
     st.on = true;
 }
 
-void nsv_start(fs_t *fs, const cvl_t *b, const uint8_t *h, bool battery, uint8_t *sram, void (*pump_fn)(void)) {
+// The .state, found (st.state_file), or made when `make` is its size
+static void state_open(fs_t *fs, uint32_t make) {
+    if (!name_stem) return;
+    const int n = file_name("state", P_TNAME, P_TPATH);
+    fs_file_t f;
+    bool made;
+    int r = fs_create(fs, dir_of(), PS(uint16_t, P_TNAME), n, 0, &f, &made);
+    pump();
+    if (r == FS_ENOFILE && make && !ro_folder && room_for(fs, make)) {
+        r = fs_create(fs, dir_of(), PS(uint16_t, P_TNAME), n, make, &f, &made);
+        pump();
+    }
+    if (r != FS_OK || f.is_dir) return;
+    state.size = (uint32_t)f.size;      // (another size: neither loaded nor written)
+    st.state_file = true;
+    st.state_ro = (f.attr & FS_A_RDONLY) != 0;
+    if (f.size <= JNL_DATA * SEC && !map_file(fs, &f, &state, (uint32_t)(f.size + SEC - 1) / SEC)) state.size = 0;
+}
+
+// the file system kept in the PSRAM (uncached) for the .state to be made
+// later, when its own place is the picture's
+static void fs_keep(const fs_t *fs) {
+    volatile uint32_t *d = CVPSRAM_UNCACHED + P_FS / 4;
+    const uint32_t *s = (const uint32_t *)(const void *)fs;
+    for (uint32_t i = 0; i < sizeof *fs / 4; i++) d[i] = s[i];
+}
+static void fs_back(fs_t *fs) {
+    volatile uint32_t *s = CVPSRAM_UNCACHED + P_FS / 4;
+    uint32_t *d = (uint32_t *)(void *)fs;
+    for (uint32_t i = 0; i < sizeof *fs / 4; i++) d[i] = s[i];
+    fs->cache_lba = 0xFFFFFFFFu;        // (its sector cache: read again)
+}
+
+void nsv_start(fs_t *fs, const cvl_t *b, const uint8_t *h, bool battery, uint8_t *sram, uint32_t rsum,
+               void (*pump_fn)(void)) {
     memset(&st, 0, sizeof st);
     st.battery = battery;
-    memset(PS(char, P_PATH), 0, 256);
-    if (!battery || !b || !b->path[0]) return;
     pump = pump_fn;
-    // The size: 8K, or a NES 2.0 header's battery-backed PRG RAM (64 << n, 8K
-    // at most: QuickNES's). The MMC6 (mapper 4.1: StarTropics) has its 1K at
-    // $7000, which is QuickNES's 8K from $1000.
+    rom_sum = rsum;
+    memset(PS(char, P_PATH), 0, 256);
+    memset(PS(char, P_TPATH), 0, 256);
+    if (!b || !b->path[0]) return;
+    memcpy(PS(char, P_LAUNCH), b->path, 256);
+    rom_clus = b->file_clus;
+    // The battery's size: 8K, or a NES 2.0 header's battery-backed PRG RAM
+    // (64 << n, 8K at most: QuickNES's). The MMC6 (mapper 4.1: StarTropics)
+    // has its 1K at $7000, which is QuickNES's 8K from $1000.
     uint32_t size = 0x2000, off = 0;
     if ((h[7] & 0x0C) == 0x08) {
         const int nv = h[10] >> 4;
@@ -620,12 +725,16 @@ void nsv_start(fs_t *fs, const cvl_t *b, const uint8_t *h, bool battery, uint8_t
     ram = sram + off;
     nsec = (size + SEC - 1) / SEC;
     fs_set_writer(fs, cvsd_write);
-    journal_open(fs);
-    sav_open(fs, b);
-    st.off_why = why;
-    if (!st.journal) TRACE("nsv: no journal\n");
-    TRACE("nsv: %u bytes at %04X, %s%s%s\n", (unsigned)size, (unsigned)off, st.loaded ? "loaded" : st.made ? "made" : "-",
-          st.on ? ", saving" : ", not saving: ", why);
+    if (battery) {                      // (without one: nothing on the card till the first state)
+        journal_open(fs, true);
+        rom_name(fs);
+        sav_open(fs);
+        st.off_why = why;
+        if (!st.journal) TRACE("nsv: no journal\n");
+        TRACE("nsv: %u bytes at %04X, %s%s%s\n", (unsigned)size, (unsigned)off,
+              st.loaded ? "loaded" : st.made ? "made" : "-", st.on ? ", saving" : ", not saving: ", why);
+    }
+    fs_keep(fs);
     frame = next_check = dirty_since = backoff = 0;
     w_est = W_FIRST;
     memset(changed_at, 0, sizeof changed_at);
@@ -635,4 +744,89 @@ void nsv_start(fs_t *fs, const cvl_t *b, const uint8_t *h, bool battery, uint8_t
         _exit(0);
     }
 #endif
+}
+
+// ---- save states -----------------------------------------------------------------------
+static uint32_t state_sectors(uint32_t size) { return 1 + (size + SEC - 1) / SEC; }
+
+// The file system back (into fs_room); the first time, the journal put
+// right (a cut in a state's write) and the .state looked for
+static fs_t *states_find(void *fs_room) {
+    fs_t *fs = (fs_t *)fs_room;
+    fs_back(fs);
+    if (!looked) {
+        if (!named) rom_name(fs);
+        if (!st.journal) journal_open(fs, false);
+        state_open(fs, 0);
+        looked = true;
+        TRACE("nsv: %s\n", st.state_file ? "a .state is there" : "no .state");
+    }
+    return fs;
+}
+
+bool nsv_state_save(uint32_t size, const nsv_view_t *v, void *fs_room) {
+    const uint32_t t0 = time_us_32(), n = state_sectors(size);
+    (void)t0;
+    while (busy() && step()) pump();    // (a .sav's write under way: the journal takes one at a time)
+    fs_t *fs = states_find(fs_room);
+    if (!name_stem || n > JNL_DATA || (st.state_file && (state.size != n * SEC || st.state_ro))) return false;
+    // its first sector: what the state is
+    uint8_t *img = PS(uint8_t, P_SFILE);
+    memset(img + SEC + size, 0, n * SEC - SEC - size);
+    shdr_t *h = (shdr_t *)(void *)img;
+    memset(h, 0, SEC);
+    memcpy(h->magic, S_MAGIC, 8);
+    memcpy(h->version, version, sizeof h->version);
+    h->format = S_FORMAT;
+    h->size = size;
+    h->rom_sum = rom_sum;
+    h->data_sum = nsum(img + SEC, (n - 1) * SEC, SEED_STATE);
+    h->crop = v->crop;
+    h->quantum = v->quantum;
+    h->sum = nsum(img, SEC - 4, SEED_SHDR);
+    if (!st.state_file || !st.journal) {  // the file, or the journal, made now
+        if (!st.journal) journal_open(fs, true);
+        if (!st.state_file) state_open(fs, n * SEC);
+        fs_keep(fs);
+        if (!st.state_file || state.size != n * SEC || st.state_ro) return false;
+    }
+    uint32_t data = SEED_DATA;
+    for (uint32_t j = 0; j < n; j++) {
+        tx.idx[j] = (uint8_t)j;
+        data = nsum(img + j * SEC, SEC, data);
+    }
+    start_tx(&state, K_STATE, (int)n, data, P_SFILE);
+    TRACE("nsv %u: a state, %u sectors (%s)\n", (unsigned)frame, (unsigned)n, tx.journal ? "journal" : "no journal");
+    while (busy()) {
+        if (!step()) return false;
+        pump();
+    }
+    TRACE("nsv: the state took %u us\n", (unsigned)(time_us_32() - t0));
+    return true;
+}
+
+int nsv_state_load(uint32_t size, nsv_view_t *v, void *fs_room) {
+    const uint32_t t0 = time_us_32(), n = state_sectors(size);
+    (void)t0;
+    states_find(fs_room);
+    if (!st.state_file) return 0;
+    if (state.size != n * SEC) return -1;
+    uint8_t *img = PS(uint8_t, P_SFILE);
+    const uint32_t *t = PS(uint32_t, P_TLBA);
+    for (uint32_t i = 0; i < n; i++) {
+        if (!cvsd_read(t[i], secbuf)) return -1;
+        memcpy(img + i * SEC, secbuf, SEC);
+        pump();
+    }
+    const shdr_t *h = (const shdr_t *)(const void *)img;
+    if (memcmp(h->magic, S_MAGIC, 8) || h->sum != nsum(img, SEC - 4, SEED_SHDR) ||
+        memcmp(h->version, version, sizeof h->version) || h->format != S_FORMAT || h->size != size ||
+        h->rom_sum != rom_sum || h->data_sum != nsum(img + SEC, (n - 1) * SEC, SEED_STATE)) {
+        TRACE("nsv: the .state isn't this build's, or this game's, or whole\n");
+        return -1;
+    }
+    v->crop = h->crop;
+    v->quantum = h->quantum;
+    TRACE("nsv: the state took %u us to read\n", (unsigned)(time_us_32() - t0));
+    return 1;
 }

@@ -18,6 +18,7 @@ On the ColecoVision controller:
 - Keypad 2 and 8 move the view up and down by 8 lines. These and the next two are on the controller in port 1.
 - Keypad 5 puts the view back where it started.
 - Keypad 0 switches between smooth scrolling and scrolling by tiles.
+- Hold keypad 7 for a second to save the game's state. Hold keypad 9 for a second to load it.
 - Press RESET on the console to go back to the menu, or hold both fire buttons and \* for 2 seconds (Select and Start on a USB pad).
 
 On a USB pad:
@@ -26,8 +27,9 @@ On a USB pad:
 - The right face button is A, and the bottom one is B, as on a Nintendo pad.
 - Plus is Start, and minus is Select.
 - L and R move the view up and down.
-- ZL puts the view back where it started.
-- ZR switches the scrolling.
+- The left face button (Y on a Nintendo pad) puts the view back where it started.
+- The top face button (X on a Nintendo pad) switches the scrolling.
+- Hold ZL for a second to save the game's state. Hold ZR for a second to load it.
 
 ## Two players
 
@@ -43,6 +45,10 @@ On a USB pad:
 - The cart writes the save a second or two after the game changes it, and again when you go back to the menu. Wait a few seconds after saving before you turn the console off, or press RESET first.
 - /NES/Saves.jnl keeps a save safe if the power goes off while it's being written. Leave it on the card.
 - A .sav of the wrong size is left alone, and the game starts without it.
+- Each game has one save state, in a .state file next to the .nes file. Saving again replaces it.
+- The game stops for a moment while a state is saved or loaded. Then the screen says STATE SAVED, STATE LOADED, NO STATE TO LOAD, STATE NOT SAVED or STATE NOT LOADED.
+- A state loads only in the same game and the same version of this plugin. A .state of the wrong size is left alone, so delete it to save a new one.
+- Loading a state brings back the game's battery RAM too, and the .sav is written a second or two later.
 - Sampled (DMC) sound doesn't play.
 
 ## Credits

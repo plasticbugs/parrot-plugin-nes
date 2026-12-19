@@ -39,19 +39,22 @@ set_source_files_properties(${QSRC} PROPERTIES COMPILE_OPTIONS "-w")
 set_source_files_properties(src/nes.cpp src/nescv.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-multichar")
 # Built for size, so that the card's writer (fsro's, about 16K in 0.6.0)
 # leaves QuickNES its heap: the saves, the card's file system, and the parts
-# of QuickNES that don't run every frame (files, save states, the sound
-# buffers this plugin doesn't use, and the VRC7's sound chip, of which only
-# the registers are written).
+# of QuickNES that don't run every frame (files, save states, the APU's
+# state, the sound buffers this plugin doesn't use, and the VRC7's sound
+# chip, of which only the registers are written).
 set_source_files_properties(src/nessave.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Os")
 set_source_files_properties(${CVSDK_REVC}/sdplayer/fsro.c PROPERTIES COMPILE_OPTIONS "-Os")
-set(QCOLD emu2413/emu2413.cpp emu2413/emu2413_state.cpp core_quicknes/nes_vrc7.cpp core_quicknes/nes_state.cpp
+set_source_files_properties(${PARROTCART_SDK}/midihello/vdp.c PROPERTIES COMPILE_OPTIONS "-Os")   # (the messages before the game)
+set(QCOLD emu2413/emu2413.cpp emu2413/emu2413_state.cpp core_quicknes/nes_vrc7.cpp core_quicknes/nes_state.cpp core_quicknes/apu_state.cpp
     core_quicknes/nes_file.cpp core_quicknes/abstract_file.cpp core_quicknes/data_reader.cpp core_quicknes/nes_cart.cpp
     core_quicknes/effects_buffer.cpp core_quicknes/multi_buffer.cpp core_quicknes/nes_buffer.cpp
     core_quicknes/nes_effects_buffer.cpp core_quicknes/blip_buffer.cpp)
 list(TRANSFORM QCOLD PREPEND ${Q}/)
 set_source_files_properties(${QCOLD} PROPERTIES COMPILE_OPTIONS "-w;-Os")
 
+set(NES_VERSION 0.6.0)
 add_executable(nes src/nes.cpp src/nescv.c src/nessave.c ${PARROTCART_SDK}/midihello/vdp.c ${QSRC})
+target_compile_definitions(nes PRIVATE NES_VERSION="${NES_VERSION}")   # (a save state names the build it's from)
 target_include_directories(nes PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src ${PARROTCART_SDK}/midihello)
 target_include_directories(nes SYSTEM PRIVATE ${Q}/core_quicknes ${Q}/emu2413)
 # NO_UNALIGNED_ACCESS: else the PPU's unaligned 32-bit accesses may become
@@ -88,7 +91,8 @@ cvpsram_use(nes)
 cvpad_use(nes)                              # USB game pads: the port is a host
 pico_enable_stdio_usb(nes 0)
 pico_enable_stdio_uart(nes 0)
-cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION 0.6.0 BY "Parrot Cart"
+cvcart_plugin(nes ID parrotcart.nes NAME "NES" VERSION ${NES_VERSION} BY "Parrot Cart"
               HOME /NES OPENS .nes USES usb-host psram ICON src/nes_icon.txt FILE_ICON src/nes_file_icon.txt HEAP
-              ROOM 52000           # QuickNES's memory (50,116 bytes for a game with CHR RAM)
+              ROOM 52200           # QuickNES's memory (50,116 bytes for a game with CHR RAM) and the 2,048
+                                   # its tile cache leaves (CACHE_SPARE): that cache stays on the heap
               README CART-README.md)
