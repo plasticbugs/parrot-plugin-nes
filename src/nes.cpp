@@ -21,6 +21,11 @@
 // or by tiles (cut along the NES's tile grid: 8 pixels at a time, but more
 // pictures a second, as the console then holds most cells already).
 //
+// A game with a battery keeps it as other emulators do: "<ROM name>.sav"
+// beside the ROM, the RAM's bytes and nothing else (nessave.h). It's read
+// at the start and written a second and a half after the game stops
+// changing it, a sector a frame in frames with the time, and on the way back.
+//
 // USB game pads (cvpad.h; a Switch Pro Controller or a plain HID pad,
 // through a powered hub on the cart's USB port): the first is player 1's,
 // the second player 2's, beside the console's controllers, till - held and R
@@ -50,6 +55,7 @@ extern "C" {
 #include "handoff.h"
 #include "nes_emu.h"
 #include "nesapu.h"
+#include "nessave.h"
 
 #define OPEN_US     20000           // serve the console this long before the card's (blocking) start
 #define WATCHDOG_MS 4000            // a hang (the emulator's) reboots into the menu
@@ -227,9 +233,9 @@ void *qnes_get_tile_cache_buf(long *size) {
     uint32_t want = chr_bytes > 0x2000 ? chr_bytes * 2 + 128 : 0x2000 * 2 + 128;
     if (chr_bytes <= 0x2000 && cvheap_largest() >= want + CACHE_SPARE) return nullptr;
     uint32_t at = (rom_size + 0xFFFF) & ~0xFFFFu;
-    if (at + want > CVPSRAM_SIZE) return nullptr;   // (a ROM that fills the PSRAM: main() takes 4 MB at most)
+    if (at + want > NSV_PSRAM_AT) return nullptr;   // (a ROM that fills the PSRAM: main() takes 4 MB at most)
     cache_in_psram = true;
-    *size = (long)(CVPSRAM_SIZE - at);
+    *size = (long)(NSV_PSRAM_AT - at);              // (above it: the saves' part, nessave.h)
     return CVPSRAM_CACHED + at;
 }
 
@@ -239,7 +245,7 @@ static Nes_Emu *emu;
 static int crop = CROP_HOME;
 static int quantum = 1;                     // nescv_bands: 1 smooth, 8 by tiles
 static uint8_t last_key = 0x0F;
-static uint32_t late, shown_at_note, us_max;
+static uint32_t late, shown_at_note, us_max, us_last, t_game;   // t_game: when the last game frame started
 
 static int pad_from(uint8_t joy, uint8_t fire, uint8_t key) {
     int pad = 0;                            // QuickNES: A 01 B 02 Select 04 Start 08 Up 10 Down 20 Left 40 Right 80
@@ -288,6 +294,7 @@ static void window_key(int k) {             // 2, 8, 5: the window; 0: the scrol
 
 static void game_frame(void) {
     uint32_t t0 = time_us_32();
+    t_game = t0;
     uint8_t joy, fire, key;
     cvf_input(&joy, &fire, &key);
     if (key != last_key) {                  // on the press
@@ -335,19 +342,30 @@ static void game_frame(void) {
     send(psg, nescv_psg(&tr, &a, psg));
     uint32_t us = time_us_32() - t0;
     if (us > us_max) us_max = us;
+    us_last = us;
 }
 
 // the menu's bottom line, should RESET come: how it went (for the cart's
 // tuning: pictures a second, frames the cart was late for, its slowest)
-static void update_note(void) {
+static void update_note(bool now = false) {
     static uint32_t t_last, late_last;
+    static unsigned per_s, dl, ms, tenths;  // the last whole second's
     uint32_t t = time_us_32();
-    if (t - t_last < NOTE_US) return;
-    uint32_t shown = enc.stats.shown + enc.stats.same;
-    unsigned per_s = MIN(shown - shown_at_note, 99u), dl = MIN(late - late_last, 99u),   // 30 characters at most:
-             ms = MIN(us_max / 1000, 99u), tenths = us_max / 100 % 10;                      // what the menu shows
+    const bool second = t - t_last >= NOTE_US;
+    if (!now && !second) return;            // (now: the way back, with the saves' last word)
+    if (second) {
+        uint32_t shown = enc.stats.shown + enc.stats.same;
+        per_s = MIN(shown - shown_at_note, 99u), dl = MIN(late - late_last, 99u),   // 30 characters at most:
+        ms = MIN(us_max / 1000, 99u), tenths = us_max / 100 % 10;                   // what the menu shows
+        t_last = t;
+        late_last = late;
+        shown_at_note = shown;
+        us_max = 0;
+    }
     char n[64];
-    if (cvpad_seen()) {                     // once a pad has been in: the longest cvpad_task(), in ms, instead of the memory
+    if (nsv_stats()->battery) {             // a game with a battery: its saves (nessave.h) in place of the rest
+        snprintf(n, sizeof n, "NES %s %u %uL %u.%ums%s", quantum == 1 ? "sm" : "ti", per_s, dl, ms, tenths, nsv_note());
+    } else if (cvpad_seen()) {                     // once a pad has been in: the longest cvpad_task(), in ms, instead of the memory
         unsigned pad = MIN(cvpad_task_max_us() / 10, 9999u);
         snprintf(n, sizeof n, "NES %s %u %uL %u.%ums pad %u.%02u", quantum == 1 ? "sm" : "ti", per_s, dl, ms, tenths,
                  pad / 100, pad % 100);
@@ -356,10 +374,20 @@ static void update_note(void) {
                  cache_in_psram ? "psr" : "mem", (unsigned long)mem_left);
     }
     cvf_note(n);
-    t_last = t;
-    late_last = late;
-    shown_at_note = shown;
-    us_max = 0;
+}
+
+// between the card's steps at the start: the console's list a frame
+static void pump(void) {
+    if (new_frame()) {
+        if (msg_waiting) offer_msg();
+        send(nullptr, 0);
+    }
+}
+
+// on the way back to the menu: the battery RAM's last changes, and the note
+static void on_exit(void) {
+    nsv_exit();
+    update_note(true);
 }
 
 int main(void) {
@@ -420,16 +448,23 @@ int main(void) {
     }
     cvd_stage(6);
     emu->reset(true, true);
+    // the battery RAM: from <ROM name>.sav, kept there as it changes
+    nsv_start(&fs, b, rom, emu->has_battery_ram(), emu->high_mem(), pump);
+    if (emu->has_battery_ram()) cvf_on_exit(on_exit);
     cvd_stage(7);
     mem_left = cvheap_largest();
     snprintf(note, sizeof note, "NES: mapper %u %s %lu", mapper, cache_in_psram ? "psr" : "mem", (unsigned long)mem_left);
     cvf_note(note);
 
+    uint32_t g_slow = 0;                    // the longest game frame lately (decays 1/64 a frame)
     for (;;) {
         uint32_t before = seen_frames;
         if (!new_frame()) continue;
         if (before && seen_frames - before > 1) late += seen_frames - before - 1;
         game_frame();
+        g_slow -= g_slow >> 6;
+        if (us_last > g_slow) g_slow = us_last;
+        nsv_frame(t_game, g_slow);         // (the list is out: a sector of the .sav, if the frame has time)
         if (!pic_index_staged && pic_index) { pic_index_staged = true; cvd_stage(8); }
         update_note();
     }

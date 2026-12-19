@@ -39,7 +39,10 @@ On a USB pad:
 
 - The TV shows 192 of the NES's 240 lines. Use keypad 2, 8 and 5 to see the rest.
 - Smooth scrolling moves the way the NES does. Scrolling by tiles moves 8 pixels at a time, but the picture updates more often.
-- There are no battery saves or save states yet.
+- A game with a battery keeps its save in a .sav file next to the .nes file, with the same name. It's the plain battery RAM, so saves move between the cart and emulators or flash carts.
+- The cart writes the save a second or two after the game changes it, and again when you go back to the menu. Wait a few seconds after saving before you turn the console off, or press RESET first.
+- /NES/Saves.jnl keeps a save safe if the power goes off while it's being written. Leave it on the card.
+- A .sav of the wrong size is left alone, and the game starts without it.
 - Sampled (DMC) sound doesn't play.
 
 ## Credits
