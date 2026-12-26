@@ -16,7 +16,9 @@
 // The controllers: joystick = D-pad, left fire = B, right fire = A, # =
 // Start, * = Select, the console's first for player 1 and its second for
 // player 2. On the first: the picture is 192 of the NES's 240 lines at 1:1:
-// keypad 2 and 8 move the window up and down, 5 puts it back. Keypad 0
+// keypad 2 and 8 move the window up and down, 5 puts it back. Keypad 3
+// squeezes 224 lines into the 192 instead (nessqueeze.h: one line in seven
+// left out) and back; 2, 8 and 5 do nothing meanwhile. Keypad 0
 // switches the scrolling: smooth (the background moves as the NES's does)
 // or by tiles (cut along the NES's tile grid: 8 pixels at a time, but more
 // pictures a second, as the console then holds most cells already). Keypad
@@ -31,8 +33,8 @@
 // QuickNES's whole state and the window. The game stands still while it's
 // written or read (the console gets a list a frame, silent ones), and the
 // picture says how it went for a second: STATE SAVED, STATE NOT SAVED,
-// STATE LOADED, NO STATE TO LOAD, or STATE NOT LOADED (one that isn't this
-// build's or this game's, or is damaged). A state loaded brings its battery
+// STATE LOADED, NO STATE TO LOAD, or STATE NOT LOADED (one that isn't of
+// this layout or this game's, or is damaged). A state loaded brings its battery
 // RAM back too, which goes into the .sav as the game's own changes do.
 //
 // USB game pads (cvpad.h; a Switch Pro Controller or a plain HID pad,
@@ -68,6 +70,7 @@ extern "C" {
 #include "nes_state.h"
 #include "nesapu.h"
 #include "nessave.h"
+#include "nessqueeze.h"
 
 #define OPEN_US     20000           // serve the console this long before the card's (blocking) start
 #define WATCHDOG_MS 4000            // a hang (the emulator's) reboots into the menu
@@ -257,6 +260,7 @@ void *qnes_get_tile_cache_buf(long *size) {
 static Nes_Emu *emu;
 static int crop = CROP_HOME;
 static int quantum = 1;                     // nescv_bands: 1 smooth, 8 by tiles
+static bool squeezed;                       // 224 lines squeezed in, not the window's 192 (not in a state)
 static uint8_t last_key = 0x0F;
 static uint32_t late, shown_at_note, us_max, us_last, t_game;   // t_game: when the last game frame started
 
@@ -344,11 +348,13 @@ static int no_opposites(int pad) {
     return pad;
 }
 
-static void window_key(int k) {             // 2, 8, 5: the window; 0: the scrolling
-    if (k == 2) crop = crop > 8 ? crop - 8 : 0;
+static void window_key(int k) {             // 2, 8, 5: the window; 3: squeezed; 0: the scrolling
+    if (k == 3) squeezed = !squeezed;
+    else if (k == 0) quantum = quantum == 1 ? 8 : 1;
+    else if (squeezed) return;              // (no window to move)
+    else if (k == 2) crop = crop > 8 ? crop - 8 : 0;
     else if (k == 8) crop = crop < 40 ? crop + 8 : 48;
     else if (k == 5) crop = CROP_HOME;
-    else if (k == 0) quantum = quantum == 1 ? 8 : 1;
 }
 
 static void game_frame(void) {
@@ -357,7 +363,7 @@ static void game_frame(void) {
     uint8_t joy, fire, key;
     cvf_input(&joy, &fire, &key);
     if (key != last_key) {                  // on the press
-        window_key(key == 0x7 ? 2 : key == 0x1 ? 8 : key == 0x3 ? 5 : key == 0xA ? 0 : -1);
+        window_key(key == 0x7 ? 2 : key == 0x1 ? 8 : key == 0x3 ? 5 : key == 0xC ? 3 : key == 0xA ? 0 : -1);
         last_key = key;
     }
     int pads[2];
@@ -392,7 +398,8 @@ static void game_frame(void) {
         p.pitch = fr.pitch;
         p.lut = lut;
         p.backdrop = map512[fr.palette[0] & 511];
-        nescv_bands(scroll_log, crop, quantum, &p);
+        if (squeezed) nessq_bands(fr.pixels - 8, fr.pitch, scroll_log, quantum, &p);
+        else nescv_bands(scroll_log, crop, quantum, &p);
         if (word && (int32_t)(word_until - seen_frames) > 0 && fr.palette_begin + fr.palette_size <= WORD_BOX) {
             lut[WORD_INK] = C_WHITE;
             lut[WORD_BOX] = C_BLACK;

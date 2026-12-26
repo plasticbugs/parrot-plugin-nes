@@ -15,8 +15,9 @@ On the ColecoVision controller:
 - The joystick is the D-pad.
 - Left fire is B, and right fire is A.
 - Keypad # is Start, and keypad * is Select.
-- Keypad 2 and 8 move the view up and down by 8 lines. These and the next two are on the controller in port 1.
+- Keypad 2 and 8 move the view up and down by 8 lines. These and the next three are on the controller in port 1.
 - Keypad 5 puts the view back where it started.
+- Keypad 3 switches between 192 lines at full size and 224 lines squeezed to fit.
 - Keypad 0 switches between smooth scrolling and scrolling by tiles.
 - Hold keypad 7 for a second to save the game's state. Hold keypad 9 for a second to load it.
 - Press RESET on the console to go back to the menu, or hold both fire buttons and \* for 2 seconds (Select and Start on a USB pad).
@@ -39,7 +40,8 @@ On a USB pad:
 
 ## Notes
 
-- The TV shows 192 of the NES's 240 lines. Use keypad 2, 8 and 5 to see the rest.
+- The TV shows 192 of the NES's 240 lines. Use keypad 2, 8 and 5 to see the rest, or keypad 3 to squeeze 224 lines in. Those are the lines most TVs showed.
+- Squeezing leaves out one line in seven, so small text looks a little rougher. Games that scroll up or down can update the picture less often. Keypad 2, 8 and 5 do nothing while it's squeezed.
 - Smooth scrolling moves the way the NES does. Scrolling by tiles moves 8 pixels at a time, but the picture updates more often.
 - A game with a battery keeps its save in a .sav file next to the .nes file, with the same name. It's the plain battery RAM, so saves move between the cart and emulators or flash carts.
 - The cart writes the save a second or two after the game changes it, and again when you go back to the menu. Wait a few seconds after saving before you turn the console off, or press RESET first.
@@ -47,7 +49,7 @@ On a USB pad:
 - A .sav of the wrong size is left alone, and the game starts without it.
 - Each game has one save state, in a .state file next to the .nes file. Saving again replaces it.
 - The game stops for a moment while a state is saved or loaded. Then the screen says STATE SAVED, STATE LOADED, NO STATE TO LOAD, STATE NOT SAVED or STATE NOT LOADED.
-- A state loads only in the same game and the same version of this plugin. A .state of the wrong size is left alone, so delete it to save a new one.
+- A state loads only in the same game. States from version 0.6.1 still work. A .state of the wrong size is left alone, so delete it to save a new one.
 - Loading a state brings back the game's battery RAM too, and the .sav is written a second or two later.
 - Sampled (DMC) sound doesn't play.
 

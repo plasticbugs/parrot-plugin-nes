@@ -42,7 +42,7 @@ set_source_files_properties(src/nes.cpp src/nescv.c PROPERTIES COMPILE_OPTIONS "
 # of QuickNES that don't run every frame (files, save states, the APU's
 # state, the sound buffers this plugin doesn't use, and the VRC7's sound
 # chip, of which only the registers are written).
-set_source_files_properties(src/nessave.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Os")
+set_source_files_properties(src/nessave.c src/nessqueeze.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Os")
 set_source_files_properties(${CVSDK_REVC}/sdplayer/fsro.c PROPERTIES COMPILE_OPTIONS "-Os")
 set_source_files_properties(${PARROTCART_SDK}/midihello/vdp.c PROPERTIES COMPILE_OPTIONS "-Os")   # (the messages before the game)
 set(QCOLD emu2413/emu2413.cpp emu2413/emu2413_state.cpp core_quicknes/nes_vrc7.cpp core_quicknes/nes_state.cpp core_quicknes/apu_state.cpp
@@ -52,9 +52,14 @@ set(QCOLD emu2413/emu2413.cpp emu2413/emu2413_state.cpp core_quicknes/nes_vrc7.c
 list(TRANSFORM QCOLD PREPEND ${Q}/)
 set_source_files_properties(${QCOLD} PROPERTIES COMPILE_OPTIONS "-w;-Os")
 
-set(NES_VERSION 0.6.1)
-add_executable(nes src/nes.cpp src/nescv.c src/nessave.c ${PARROTCART_SDK}/midihello/vdp.c ${QSRC})
-target_compile_definitions(nes PRIVATE NES_VERSION="${NES_VERSION}")   # (a save state names the build it's from)
+set(NES_VERSION 0.6.2)
+# What a save state says it was made by: the first version with its layout
+# (QuickNES's Nes_State as it lies in memory). Change it to NES_VERSION when
+# vendor/quicknes or the compiler's flags change that, and only then: a state
+# with another tag doesn't load.
+set(NES_STATE_TAG 0.6.1)
+add_executable(nes src/nes.cpp src/nescv.c src/nessave.c src/nessqueeze.c ${PARROTCART_SDK}/midihello/vdp.c ${QSRC})
+target_compile_definitions(nes PRIVATE NES_STATE_TAG="${NES_STATE_TAG}")
 target_include_directories(nes PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src ${PARROTCART_SDK}/midihello)
 target_include_directories(nes SYSTEM PRIVATE ${Q}/core_quicknes ${Q}/emu2413)
 # NO_UNALIGNED_ACCESS: else the PPU's unaligned 32-bit accesses may become

@@ -92,6 +92,10 @@ the console goes back to the menu.
 - `-DNES_NESCV_020=ON` and `-DNES_CACHE_SPARE=N` are test builds for the
   console, not for release.
 
+- `NES_STATE_TAG` in CMakeLists.txt is what a `.state` says it was made by.
+  It isn't the plugin's version. Change it only when the layout of QuickNES's
+  `Nes_State` changes, because players' states stop loading then.
+
 ## The Claude skill
 
 The starter kit (https://github.com/plasticbugs/parrot-plugin-template) has a

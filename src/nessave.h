@@ -28,9 +28,9 @@
 // .sav is always a whole save, the last or the one before, and stays plain.
 //
 // A save state is QuickNES's Nes_State as it lies in memory (21,472 bytes
-// on the cart), after a sector that names it: "NESSTATE", the plugin's
-// version, the state's size, the ROM's sum, the window, and sums of the
-// state and of that sector. A state from another build or another game, or
+// on the cart), after a sector that names it: "NESSTATE", its layout's
+// tag (NES_STATE_TAG in CMakeLists.txt), the state's size, the ROM's sum, the window, and sums of the
+// state and of that sector. A state of another layout or another game, or
 // one cut short or damaged, isn't loaded. It's written through the journal
 // as a .sav is, all of it at once while the game stands still, so a power
 // cut leaves the last state or the new one. The .state and the journal are
@@ -88,7 +88,7 @@ typedef struct {
 // couldn't be written (the last state is still there then).
 bool nsv_state_save(uint32_t size, const nsv_view_t *view, void *fs_room);
 
-// The .state into NSV_STATE_AT, if it's this build's, this game's and
+// The .state into NSV_STATE_AT, if it's this layout's, this game's and
 // whole: 1 (the Nes_State's pointers aren't set: placement new them), 0
 // when there's no .state, -1 when there's one that won't do. fs_room: as
 // for nsv_state_save (the first save or load looks for the files).

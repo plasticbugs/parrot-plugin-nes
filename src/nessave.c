@@ -61,8 +61,8 @@ _Static_assert(P_RNAME + 2 * FS_LNAME <= P_LAUNCH && P_LAUNCH + 256 <= P_SFILE &
                "the PSRAM's part");
 _Static_assert(P_FS + sizeof(fs_t) <= NSV_PSRAM_AT + NSV_PSRAM_SIZE, "the PSRAM's part");
 
-#ifndef NES_VERSION
-#define NES_VERSION "dev"                           // (the Mac's builds)
+#ifndef NES_STATE_TAG
+#define NES_STATE_TAG "dev"                         // (the Mac's builds)
 #endif
 
 // ---- the journal's header ------------------------------------------------------------
@@ -86,10 +86,10 @@ _Static_assert(sizeof(jhdr_t) == SEC, "a journal header is a sector");
 // ---- the .state's first sector -----------------------------------------------------
 #define S_MAGIC     "NESSTATE"
 #define S_FORMAT    1                   // what follows: QuickNES's Nes_State as it lies in memory
-static const char version[16] = NES_VERSION;
+static const char tag[16] = NES_STATE_TAG;
 typedef struct {
     char magic[8];
-    char version[16];                   // the plugin's (a state from another doesn't load)
+    char tag[16];                       // which layout (CMakeLists.txt's NES_STATE_TAG; another's doesn't load)
     uint32_t format, size;              // the state's layout and bytes
     uint32_t rom_sum;                   // the ROM file's sum: which game
     uint32_t data_sum;                  // the sectors after this one
@@ -776,7 +776,7 @@ bool nsv_state_save(uint32_t size, const nsv_view_t *v, void *fs_room) {
     shdr_t *h = (shdr_t *)(void *)img;
     memset(h, 0, SEC);
     memcpy(h->magic, S_MAGIC, 8);
-    memcpy(h->version, version, sizeof h->version);
+    memcpy(h->tag, tag, sizeof h->tag);
     h->format = S_FORMAT;
     h->size = size;
     h->rom_sum = rom_sum;
@@ -820,7 +820,7 @@ int nsv_state_load(uint32_t size, nsv_view_t *v, void *fs_room) {
     }
     const shdr_t *h = (const shdr_t *)(const void *)img;
     if (memcmp(h->magic, S_MAGIC, 8) || h->sum != nsum(img, SEC - 4, SEED_SHDR) ||
-        memcmp(h->version, version, sizeof h->version) || h->format != S_FORMAT || h->size != size ||
+        memcmp(h->tag, tag, sizeof h->tag) || h->format != S_FORMAT || h->size != size ||
         h->rom_sum != rom_sum || h->data_sum != nsum(img + SEC, (n - 1) * SEC, SEED_STATE)) {
         TRACE("nsv: the .state isn't this build's, or this game's, or whole\n");
         return -1;
