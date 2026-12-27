@@ -98,7 +98,7 @@ def made_up_lists(n, rng):
                 if s < 99:
                     if rng.random() < 0.2: run(rng.randrange(1, 3))
                     run(rng.randrange(8, 13))
-            l.append(0)
+            l.append(3 if k % 8 == 3 else 0)   # (3: the next at once, whatever the TV's frame)
         else:                              # a plain one: the blank's part, then the display's
             if rng.random() < 0.5:
                 nb = rng.randrange(1, 12)
@@ -145,7 +145,7 @@ class Kernel:
         self.prng = None if idle else random.Random(seed + 2000)   # the controllers' (their own)
         self.ram = bytearray(0x400)
         self.a = self.b = self.c = self.d = self.e = self.h = self.l = 0
-        self.z = False
+        self.z = self.s = False
         self.sp, self.pc, self.r = 0x7400, 0x8065, 0          # frame: (the VDP and PSG are set up)
         self.F = False                     # the VDP's flag
         self.next_vbl = bus.t + 200 * T
@@ -251,7 +251,7 @@ class Kernel:
         elif op == 0x3a: a = self.imm(); a |= self.imm() << 8; self.a = self.rd(a)
         elif op == 0x32: a = self.imm(); a |= self.imm() << 8; self.wr(a, self.a)
         elif op == 0x3c: self.a = self.a + 1 & 255; self.z = self.a == 0
-        elif op == 0x3d: self.a = self.a - 1 & 255; self.z = self.a == 0
+        elif op == 0x3d: self.a = self.a - 1 & 255; self.z = self.a == 0; self.s = self.a > 127
         elif op == 0x21: self.l = self.imm(); self.h = self.imm()
         elif op == 0xbe: self.z = self.a == self.rd(self.hl())
         elif op in (0x28, 0x20):
@@ -279,6 +279,8 @@ class Kernel:
         elif op == 0xf6: self.a |= self.imm(); self.z = self.a == 0
         elif op == 0x23: bus.idle(2); self.set_hl(self.hl() + 1 & 0xffff)
         elif op == 0xc3: a = self.imm(); a |= self.imm() << 8; self.pc = a
+        elif op == 0xfa: a = self.imm(); a |= self.imm() << 8; self.pc = a if self.s else self.pc   # jp m
+        elif op == 0x00: pass
         elif op == 0xed:
             op2 = self.m1()
             if op2 == 0x45:                # retn
@@ -295,9 +297,9 @@ class Kernel:
             else: raise NotImplementedError('ED %02X at $%04X' % (op2, self.pc - 2))
         else: raise NotImplementedError('%02X at $%04X' % (op, self.pc - 1))
         # (the NMI's handler restores AF: Z as before it)
-        if self.pc == 0x803a: self.saved_z = self.z
+        if self.pc == 0x803a: self.saved_z, self.saved_s = self.z, self.s
         if op == 0xed and self.pc != 0x803a and getattr(self, 'saved_z', None) is not None and op2 == 0x45:
-            self.z = self.saved_z; self.saved_z = None
+            self.z, self.s = self.saved_z, self.saved_s; self.saved_z = None
 
 
 # ---- the cart: the plugin's own loop ----------------------------------------------------

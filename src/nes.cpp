@@ -58,6 +58,7 @@ extern "C" {
 #include "cvdiag.h"
 #include "cvframes.h"
 #include "cvheap.h"
+#include "cvpace.h"
 #include "cvpad.h"
 #include "cvplayers.h"
 #include "cvpsram.h"
@@ -96,6 +97,7 @@ static uint8_t list[NESCV_LIST_MAX];
 static size_t list_len;
 static bool list_pending;                   // built, not published yet (cvf_publish said wait)
 static uint32_t seen_frames;
+static cvpace_t pace;                       // a PAL console: the NES's 60 frames a second in its 50 lists
 static uint64_t pic_index;
 static uint8_t scroll_log[480];
 static uint8_t lut[256], msg_lut[256], map512[512];
@@ -357,7 +359,9 @@ static void window_key(int k) {             // 2, 8, 5: the window; 3: squeezed;
     else if (k == 5) crop = CROP_HOME;
 }
 
-static void game_frame(void) {
+// run: the NES's frames for this list: 1, and on a PAL console 2 about every
+// fifth time, the first of the two with no picture
+static void game_frame(int run) {
     uint32_t t0 = time_us_32();
     t_game = t0;
     uint8_t joy, fire, key;
@@ -384,6 +388,7 @@ static void game_frame(void) {
     hold(last_key == 0xB || (last_usb & GP_ZR), &held_load, 2);    // keypad 9 or ZR: load it (last_key: the first controller's)
     if (cvpad_get(1, &g)) pads[cvplayers_pad(&players, 1, &g)] |= pad_from_usb(g);
     const int pad = no_opposites(pads[0]), pad2 = no_opposites(pads[1]);
+    if (run > 1) emu->emulate_skip_frame(pad, pad2);
     bool want = nescv_wants_picture(&enc);
     if (want) {
         memset(scroll_log, 0xFF, sizeof scroll_log);
@@ -579,6 +584,7 @@ static void __attribute__((noinline, cold)) start(void) {
     mem_left = cvheap_largest();
     snprintf(note, sizeof note, "NES: mapper %u %s %lu", mapper, cache_in_psram ? "psr" : "mem", (unsigned long)mem_left);
     cvf_note(note);
+    cvpace_start(&pace, cvf_tv_t());        // (NTSC: always a frame a list)
 }
 
 int main(void) {
@@ -589,7 +595,7 @@ int main(void) {
         uint32_t before = seen_frames;
         if (!new_frame()) continue;
         if (before && seen_frames - before > 1) late += seen_frames - before - 1;
-        game_frame();
+        game_frame(cvpace_frames(&pace, seen_frames - before));
         g_slow -= g_slow >> 6;
         if (us_last > g_slow) g_slow = us_last;
         nsv_frame(t_game, g_slow);         // (the list is out: a sector of the .sav, if the frame has time)

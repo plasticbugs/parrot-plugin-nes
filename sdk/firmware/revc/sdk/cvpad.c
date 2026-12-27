@@ -18,16 +18,28 @@
 
 // Xbox pads (xinput.h) and the Switch 2 Pro's start (sw2pro.h): class
 // drivers of cvpad's own, with sdk/tinyusb's TinyUSB, whose drivers' open()
-// says how much of the descriptors it takes
+// says how much of the descriptors it takes. A plugin's build has
+// CVPAD_S2 0 (cvplugin.cmake): no sw2pro.c, the pad table's entry reads the
+// Switch 2 Pro instead (firmware 1.17 and later).
+#if defined(CVPAD_S2) && !CVPAD_S2
+#define CVPAD_NO_SW2PRO                 // (sw2pro.c isn't in the build)
+#endif
 #if TUSB_VERSION_NUMBER >= 2100
 #define CVPAD_XI 1
+#ifndef CVPAD_S2
 #define CVPAD_S2 1
+#endif
 #define CVPAD_PT 1
 #include "cvpad_xi.h"
 #else
+#undef CVPAD_S2
 #define CVPAD_XI 0
 #define CVPAD_S2 0
 #define CVPAD_PT 0
+#endif
+#ifdef CVPAD_NO_SW2PRO
+// only its IDs, to leave the pad to the table
+#define sw2pro_matches(vid, pid) ((vid) == SW2PRO_VID && (pid) == SW2PRO_PID)
 #endif
 #if CVPAD_PT
 // the pad table (cvpadtab.h): where the launch block says it is, read in
@@ -83,8 +95,13 @@ static slot_t pads[CVPAD_MAX];
 #if CVPAD_XI
 // The Xbox pads' interfaces, whether in a slot or not: the receiver's four
 // are open while no pad is on them, and a pad past CVPAD_MAX waits here
-// for a slot.
-#define XI_MAX 6
+// for a slot. CVPAD_XI_MAX: 6 (the firmware's), or 5 for a plugin
+// (cvplugin.cmake): the receiver's four and one more pad, with one slot or
+// two.
+#ifndef CVPAD_XI_MAX
+#define CVPAD_XI_MAX 6
+#endif
+#define XI_MAX CVPAD_XI_MAX
 typedef struct {
     uint8_t daddr;                      // 0: free
     uint8_t itf_num, ep_in, ep_out;
@@ -247,7 +264,7 @@ void tuh_hid_mount_cb(uint8_t daddr, uint8_t idx, uint8_t const *desc, uint16_t 
         sw2pro_init(&s->s2, (uint8_t)(s - pads + 1), t);
         s->driver = CVPAD_SWITCH2;
 #else
-        say("%04X:%04X SWITCH 2: NO DRIVER", vid, pid);     // (TinyUSB 0.18: no class drivers of ours)
+        say("%04X:%04X SWITCH 2: NO DRIVER", vid, pid);     // (TinyUSB 0.18: no class drivers of ours; a plugin: no table)
         return;
 #endif
     } else if (swpro_matches(vid, pid)) {
@@ -305,9 +322,11 @@ void tuh_hid_report_received_cb(uint8_t daddr, uint8_t idx, uint8_t const *r, ui
             if (s->driver == CVPAD_SWITCH) {
                 i->by_id[r[0] == 0x30 ? 0 : r[0] == 0x21 ? 1 : r[0] == 0x81 ? 2 : 3]++;
                 state = swpro_report(&s->sw, r, len, t);
+#ifndef CVPAD_NO_SW2PRO
             } else if (s->driver == CVPAD_SWITCH2) {
                 state = sw2pro_report(&s->s2, r, len, t);
                 i->by_id[state ? 0 : 3]++;
+#endif
 #if CVPAD_PT
             } else if (s->driver == CVPAD_TABLE) {
                 if (cvpt_waits(&s->pt) == CVPT_SRC_HID) cvpt_reply(&s->pt, CVPT_SRC_HID, r, len, t);

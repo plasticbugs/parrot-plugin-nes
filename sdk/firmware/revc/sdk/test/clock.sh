@@ -36,6 +36,14 @@ for mhz in 150 200 250; do
     sim screen-$mhz-slow cvkernel_sim.py "$screen" $mhz "--ops 3000 --seed 10 --model slow"
     wait
 done
+# The way back to the menu with short reads (six processes each, so one at a time)
+for mhz in 150 200 250; do
+    for e in OFF/frames ON/frames OFF/screen; do
+        n=short-$mhz-$(echo $e | tr / -)
+        python3 -I "$here/cvshort_sim.py" "$out/b$mhz-$e.elf" --mhz $mhz --reads 280,300,700 > "$out/$n.txt" 2>&1 ||
+            echo "cvshort_sim.py $out/b$mhz-$e.elf at $mhz MHz" > "$out/$n.failed"
+    done
+done
 cat "$out"/new-*.txt "$out"/old-*.txt "$out"/screen-*.txt | grep ' MHz, '
 if ls "$out"/*.failed > /dev/null 2>&1; then
     for f in "$out"/*.failed; do echo "clock.sh: FAILED: $(cat "$f")"; done

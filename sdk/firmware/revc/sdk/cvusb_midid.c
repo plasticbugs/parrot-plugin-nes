@@ -41,8 +41,10 @@
 #define QBYTES CVUSB_MIDI_OUT_QUEUE
 _Static_assert((QBYTES & (QBYTES - 1)) == 0, "CVUSB_MIDI_OUT_QUEUE: a power of 2");
 
+#if !CVUSB_MIDI_TIMED
 static uint8_t q[QBYTES];
 static uint32_t q_head, q_tail;     // free-running: q_tail - q_head bytes queued
+#endif
 static uint32_t sof0;               // the frame number at the start: a host's frames move it
 static bool host_seen;
 
@@ -111,7 +113,9 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
 // ---- the port ------------------------------------------------------------------------
 
 void cvmidid_start(void) {
+#if !CVUSB_MIDI_TIMED
     q_head = q_tail = 0;
+#endif
     tusb_rhport_init_t dev = {.role = TUSB_ROLE_DEVICE, .speed = TUSB_SPEED_FULL};
     tusb_init(0, &dev);
     sof0 = usb_hw->sof_rd & USB_SOF_RD_BITS;
@@ -136,6 +140,14 @@ void cvmidid_stop(void) {
     restore_interrupts(irq);
 }
 
+#if CVUSB_MIDI_TIMED
+// TinyUSB's FIFO packs the bytes into USB-MIDI packets (a SysEx across
+// several) and takes as many as it has room for
+uint32_t cvmidid_fifo(const uint8_t *b, uint32_t n, void *ctx) {
+    (void)ctx;
+    return tud_midi_stream_write(0, b, n);
+}
+#else
 bool cvmidid_write(const uint8_t *msg, uint32_t n) {
     if (n == 0) return true;
     if (QBYTES - (q_tail - q_head) < n) return false;
@@ -143,6 +155,7 @@ bool cvmidid_write(const uint8_t *msg, uint32_t n) {
     q_tail += n;
     return true;
 }
+#endif
 
 void cvmidid_task(void) {
     if (!tud_inited()) return;
@@ -150,6 +163,7 @@ void cvmidid_task(void) {
     // what the computer sends
     uint8_t pkt[4];
     while (tud_midi_available() && tud_midi_packet_read(pkt)) cvusb_midi_packet(pkt);
+#if !CVUSB_MIDI_TIMED
     if (!tud_mounted()) return;
     // the queue into TinyUSB's FIFO: it packs the bytes into USB-MIDI packets
     // (a SysEx across several) and takes as many as it has room for
@@ -160,4 +174,5 @@ void cvmidid_task(void) {
         if (!took) break;
         q_head += took;
     }
+#endif
 }

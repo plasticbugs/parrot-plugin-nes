@@ -27,7 +27,7 @@
 #define SAV_SECS    16                  // QuickNES's battery RAM: 8K
 #define JNL_DATA    64                  // the journal's room for sectors: 32K (a save state's fit)
 #define JNL_SECS    (1 + JNL_DATA)      // and its header
-#define FRAME_US    16683
+#define FRAME_US    (cvf_tv_pal() ? 19937u : 16683u)
 #define SETTLE      90                  // a changed sector is written once it has stayed the same 1.5 s
 #define MAX_AGE     3600                // and a change at most a minute old while none settles
 #define WAIT_MAX    300                 // a step waits 5 s at most for a frame with the time, then goes

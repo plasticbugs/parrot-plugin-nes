@@ -9,7 +9,10 @@
 //   sw2pro.c, which starts it on its vendor interface (bulk, through
 //   TinyUSB's class driver here, cvpad_xi.h) and reads report 09 from its
 //   HID interface. TinyUSB 0.21 (sdk/tinyusb) only. C, GL and GR have no
-//   place in gamepad.h: they are cvpad_info()'s extra only.
+//   place in gamepad.h: they are cvpad_info()'s extra only. Plugins are
+//   built without it (CVPAD_S2 0, cvplugin.cmake): firmware 1.17 and later
+//   has the Switch 2 Pro in its pad table, which reads it the same way.
+//   The menu, Movies and Pad Test (cvpad_use(... ALL_DRIVERS)) keep it.
 //   plain HID pads (D-input: 8BitDo's SN30 Pro, DualShock 4, Logitech's D
 //   mode...): hidpad.c, from their report descriptor
 //   Xbox pads (XInput: Xbox 360 wired, the Xbox 360 Wireless Receiver's
@@ -67,7 +70,11 @@
 extern "C" {
 #endif
 
+// The slots: 2, or 1 for a plugin whose game takes one controller
+// (cvcart_features(... PADS ONE_PAD) or cvpad_use(... ONE_PAD) sets it)
+#ifndef CVPAD_MAX
 #define CVPAD_MAX 2
+#endif
 
 void cvpad_init(void);
 void cvpad_task(void);

@@ -188,7 +188,7 @@ class CPU:
         assert cands, f
         a, size = self.sym[cands[0]]
         a &= ~1
-        d = subprocess.run(['arm-none-eabi-objdump', '-D', '-j', '.scratch_x', '-j', '.data', '-M', 'force-thumb',
+        d = subprocess.run(['arm-none-eabi-objdump', '-D', '-j', '.scratch_x', '-j', '.data', '-j', '.text', '-M', 'force-thumb',
                             '--start-address=%d' % a, '--stop-address=%d' % (a + (size or 0x400)), self.elf],
                            capture_output=True, text=True, check=True).stdout
         for line in d.splitlines():
@@ -215,9 +215,10 @@ class CPU:
 
     def wr(self, a, v, size=4):
         if a >= 0x40000000 and a < 0xe0000000: self.mmio_w(a, v); return
-        if size == 1:
+        if size in (1, 2):
+            m = 0xff if size == 1 else 0xffff
             w = self.ram.get(a & ~3, 0); s = 8 * (a & 3)
-            self.ram[a & ~3] = (w & ~(0xff << s)) | (v & 0xff) << s
+            self.ram[a & ~3] = (w & ~(m << s)) | (v & m) << s
         else: self.ram[a] = v & 0xffffffff
 
     def reg(self, s):
@@ -290,9 +291,9 @@ class CPU:
             else: v = self.rd(a, 1 if base == 'ldrb' else 4)
             if rt == 15: nxt = v & ~1; cyc = 3
             else: r[rt] = v; cyc = 2
-        elif base in ('str', 'strb'):
+        elif base in ('str', 'strb', 'strh'):
             a = mem_addr(', '.join(parts[1:]))
-            self.wr(a, r[self.reg(parts[0])], 1 if base == 'strb' else 4); cyc = 2
+            self.wr(a, r[self.reg(parts[0])], {'strb': 1, 'strh': 2}.get(base, 4)); cyc = 2
         elif base == 'strd':
             a = mem_addr(', '.join(parts[2:]))
             self.wr(a, r[self.reg(parts[0])]); self.wr(a + 4, r[self.reg(parts[1])]); cyc = 3

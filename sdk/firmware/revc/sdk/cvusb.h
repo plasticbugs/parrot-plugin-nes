@@ -15,6 +15,10 @@
 //   MIDI_IN   a USB MIDI keyboard or other MIDI device (PSG Synth's driver)
 //   MIDI_OUT  the cart as a USB MIDI device on a computer (the SCUMM
 //             plugin's), so a synth there plays what the plugin sends
+//   MIDI_TIMED with MIDI_IN or MIDI_OUT: MIDI on time (cvmidiq.h). Each
+//             message goes out from a 1 ms timer at the time it was meant
+//             for plus a lead, so the music keeps its timing when the loop
+//             is busy for a while (cvusb_midi_send_at, cvusb_midi_lead)
 //
 // The port is a host or a device, never both at once:
 //
@@ -74,6 +78,9 @@ extern "C" {
 #ifndef CVUSB_MIDI_OUT
 #define CVUSB_MIDI_OUT 0
 #endif
+#ifndef CVUSB_MIDI_TIMED
+#define CVUSB_MIDI_TIMED 0
+#endif
 #define CVUSB_HOST_FEATURES (CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN)
 #define CVUSB_MIDI          (CVUSB_MIDI_IN || CVUSB_MIDI_OUT)
 
@@ -97,6 +104,11 @@ extern "C" {
 #define CVUSB_IF_MIDI
 #else
 #define CVUSB_IF_MIDI CVUSB_NEEDS("MIDI_IN or MIDI_OUT")
+#endif
+#if CVUSB_MIDI_TIMED && CVUSB_MIDI
+#define CVUSB_IF_MIDI_TIMED
+#else
+#define CVUSB_IF_MIDI_TIMED CVUSB_NEEDS("MIDI_TIMED (with MIDI_IN or MIDI_OUT)")
 #endif
 
 // ---- the port ----------------------------------------------------------------------
@@ -186,6 +198,38 @@ bool cvusb_midi_send(const uint8_t *msg, uint32_t n) CVUSB_IF_MIDI;
 // Messages cvusb_midi_send() turned away (no room), and messages that came
 // in with no room to keep them.
 uint32_t cvusb_midi_dropped(void) CVUSB_IF_MIDI;
+
+// ---- MIDI_TIMED: MIDI on time ----------------------------------------------------------
+// With MIDI_TIMED, every message waits in a queue (cvmidiq.h) with the time
+// it was meant for, its stamp, and goes out at stamp + lead from a 1 ms
+// timer's interrupt. As a device, all of TinyUSB's work moves to that timer
+// too, so the loop never runs it. A busy stretch of the loop shorter than
+// the lead then doesn't change the music's timing, only delays it by the
+// lead. The SCUMM plugin uses 150 ms. Messages keep their order: a stamp
+// earlier than one sent before it goes out with that one.
+//
+// cvusb_midi_send() stamps a message with the time now, so with a lead it
+// goes out that much later too. The queue holds CVUSB_MIDI_OUT_QUEUE bytes
+// (4K unless the plugin sets it, a power of 2), 6 of them for each
+// message's stamp and length. As a host, a message goes to the MIDI device
+// whole, so it has to fit in one of its transfers (64 packets, 192 bytes of
+// MIDI).
+
+// The lead, in microseconds. 0 (as it starts): each message as soon as the
+// timer sees it, within a millisecond of its stamp.
+void cvusb_midi_lead(uint32_t us) CVUSB_IF_MIDI_TIMED;
+
+// Send a message (whole, as cvusb_midi_send) at stamp + lead. stamp is in
+// time_us_32()'s microseconds. cvmidi_clock_t (cvmidiq.h) gives the stamps
+// of music that moves in fixed steps. False when there is nowhere to send it
+// or no room in the queue (counted in cvusb_midi_dropped()). From the loop
+// only.
+bool cvusb_midi_send_at(uint32_t stamp, const uint8_t *msg, uint32_t n) CVUSB_IF_MIDI_TIMED;
+
+// The most a message started out after its stamp + lead so far, in
+// microseconds: 0 or 1000 while the lead covers the loop's stretches. For
+// a note, or a test.
+uint32_t cvusb_midi_late_max(void) CVUSB_IF_MIDI_TIMED;
 
 #ifdef __cplusplus
 }

@@ -76,6 +76,23 @@ void __attribute__((noreturn)) cvf_menu_now(void);
 // TV frames the console has started (a read of $FFF0+seq each)
 uint32_t cvf_frames(void);
 
+// The console's TV frame in Z80 cycles: CVF_NTSC_T, or CVF_PAL_T on a PAL
+// ColecoVision (50 frames a second, the same Z80 and sound chip clock, so
+// only what waits for the frame is slower there: 84%). The first call
+// measures it, by the cart's own clock over a few frames the console starts
+// (cvtv.h), and waits for that: about 60 ms, more if the console is still
+// starting. Later calls answer at once. Call it once, before the game's
+// loop, while lists go out one a frame or none has been sent: lists back to
+// back (gbkernel.asm's end 3) hide the frame. It calls cvf_task() and feeds
+// the watchdog meanwhile. With no console, or frames of any other length,
+// the answer is CVF_NTSC_T.
+// A plugin that never calls it is as it was. docs/pal.md in the starter kit
+// says which plugins need it.
+#define CVF_NTSC_T 59736u                  // 262 lines of 228: 59.923 a second
+#define CVF_PAL_T  71364u                  // 313 lines: 50.159
+uint32_t cvf_tv_t(void);
+static inline bool cvf_tv_pal(void) { return cvf_tv_t() == CVF_PAL_T; }
+
 // the controller as the kernel last read it, low = pressed: joystick bits
 // 0-3 (N E S W), fires bit 0 (left) and 1 (right), the keypad's code ($F:
 // none; gbplay.c's look_key() has the digits)

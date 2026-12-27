@@ -52,7 +52,7 @@ set(QCOLD emu2413/emu2413.cpp emu2413/emu2413_state.cpp core_quicknes/nes_vrc7.c
 list(TRANSFORM QCOLD PREPEND ${Q}/)
 set_source_files_properties(${QCOLD} PROPERTIES COMPILE_OPTIONS "-w;-Os")
 
-set(NES_VERSION 0.6.2)
+set(NES_VERSION 0.6.3)
 # What a save state says it was made by: the first version with its layout
 # (QuickNES's Nes_State as it lies in memory). Change it to NES_VERSION when
 # vendor/quicknes or the compiler's flags change that, and only then: a state

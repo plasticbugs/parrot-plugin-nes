@@ -52,5 +52,10 @@ void cvpad_pt_close(uint8_t daddr);
 
 // all three, for an array: the table's first (it takes only an interface a
 // table entry names, and the firmware's list is newer than the drivers built
-// in), then the Switch 2 Pro's (only a 057E:2069's interface 1)
+// in), then the Switch 2 Pro's (only a 057E:2069's interface 1). A plugin's
+// build has no Switch 2 Pro driver (CVPAD_S2 0, cvplugin.cmake): two then.
+#if defined(CVPAD_S2) && !CVPAD_S2
+#define CVPAD_DRIVERS CVPAD_PT_DRIVER, CVPAD_XI_DRIVER
+#else
 #define CVPAD_DRIVERS CVPAD_PT_DRIVER, CVPAD_S2_DRIVER, CVPAD_XI_DRIVER
+#endif

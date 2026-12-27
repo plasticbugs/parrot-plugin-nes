@@ -41,6 +41,13 @@
 ;     1 lo hi n d*n     VRAM run
 ;     2 n d*n           PSG bytes
 ;     0                 end of the list: wait for the next frame
+;     3                 end of the list: the next one at once, whatever the
+;                       TV's frame (lists back to back, a sample clock)
+;
+; On an NTSC console a back-to-back list is longer than the TV's frame, so
+; the wait after a 0 is already over and both ends take the same time, to
+; the cycle. On a PAL one (a TV frame of 71,364 T, not 59,736) a 0 waits up
+; to 12,000 T, a gap in the sound after every list. A 3 doesn't.
 ;
 ; Costs in T, counting the ColecoVision's wait state on every M1 fetch, and
 ; ~29 T of PSG READY on each PSG write (gbcv/src/list.rs has them as
@@ -111,7 +118,7 @@ frame:          ld      hl,FRAMES
                 ld      a,(SEEN)
 .wait:          cp      (hl)
                 jr      z,.wait
-                ld      a,(hl)
+.go:            ld      a,(hl)
                 ld      (SEEN),a
                 in      a,(VDP_CTRL)            ; F off, so the next vertical blank raises NMI
                 out     (JOY_MODE),a
@@ -201,7 +208,16 @@ aop:            ld      a,(hl)
                 jr      z,a_run
                 dec     a
                 jr      z,a_psg
-                jp      frame                   ; 0: the list is done
+                jp      m,frame                 ; 0: the list is done (the time a plain JP takes)
+
+; 3: the list is done, and the next is taken without a wait. This takes as
+; long as frame's way when the NMI has come already, 52 T with the JP M
+; (the LD A and the NOP are only that time), so a list's period on an NTSC
+; console is the same with either end.
+                ld      hl,FRAMES
+                ld      a,(SEEN)
+                nop
+                jp      frame.go
 
 v_run:          ld      c,VDP_CTRL
                 outi                            ; address low

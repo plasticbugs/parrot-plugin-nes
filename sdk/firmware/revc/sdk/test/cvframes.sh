@@ -7,6 +7,8 @@
 # the pins disturbed as the console's captures show them (there a byte may
 # be a few ns late by the simulator's high cycle counts, as the games' loop
 # is in cvserve_sim.py --bounce; never wrong, and no select missed or false).
+# The way back to the menu must work with a Collectorvision Phoenix's short
+# reads (cvshort_sim.py).
 # OLD.elf (optional): one built without. With the pins disturbed it must
 # hand the Z80 wrong bytes: the fault cvfserve.S is for.
 set -e
@@ -16,5 +18,6 @@ python3 -I "$here/cvframes_sim.py" "$new" --frames 4 --seeds 2 --quiet
 python3 -I "$here/cvframes_sim.py" "$new" --frames 4 --seeds 1 --publish-us 9000 --quiet
 python3 -I "$here/cvframes_sim.py" "$new" --frames 4 --seeds 2 --bounce --quiet
 python3 -I "$here/cvframes_sim.py" "$new" --frames 4 --seeds 1 --bounce --hit 0.05 --quiet
+python3 -I "$here/cvshort_sim.py" "$new"
 [ -n "$2" ] && python3 -I "$here/cvframes_sim.py" "$2" --frames 4 --seeds 1 --bounce --hit 0.05 --expect-bad --quiet
 echo "cvframes.sh: ok"

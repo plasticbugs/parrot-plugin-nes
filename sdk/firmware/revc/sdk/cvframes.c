@@ -19,6 +19,7 @@
 
 #include "cvclock.h"
 #include "cvhome.h"
+#include "cvtv.h"
 #include "../sdplayer/perm.h"
 #include "../sdplayer/htrace.h"
 
@@ -374,6 +375,24 @@ void cvf_task(uint32_t t) {
         ht_mark(HT_Y_RESET, t, HM_TITLE_PATH, 0);
     }
     if (since > PARK_GIVE_UP_US) to_menu_now(3);
+}
+
+// ---- the TV's frame (cvtv.h) ------------------------------------------------------
+_Static_assert(CVF_NTSC_T == CVTV_NTSC_T && CVF_PAL_T == CVTV_PAL_T, "cvtv.h's frames");
+uint32_t __attribute__((cold)) cvf_tv_t(void) {
+    static uint32_t tv_t;                   // 0: not measured yet
+    if (tv_t) return tv_t;
+    cvtv_t m;
+    uint32_t t = time_us_32(), got;
+    cvtv_start(&m, t, f_frames);
+    do {
+        t = time_us_32();
+        got = cvtv_step(&m, t, f_frames, driving);
+        cvf_task(t);
+        watchdog_update();                  // (nothing, when the plugin hasn't started it)
+    } while (!got);
+    if (got == CVTV_NO_CONSOLE) return CVF_NTSC_T;  // (a later call looks again)
+    return tv_t = got;
 }
 
 void cvf_start(const cvf_config_t *c) {

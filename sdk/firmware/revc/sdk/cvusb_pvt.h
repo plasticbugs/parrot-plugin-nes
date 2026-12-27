@@ -29,9 +29,15 @@ void cvmidih_send(const uint8_t pkt[4]);
 bool cvmidih_mounted(void);
 
 // cvusb_midid.c (MIDI_OUT): the cart as a MIDI device, all from the loop
+// (with MIDI_TIMED, all from cvusb.c's 1 ms timer)
 void cvmidid_start(void);
 void cvmidid_stop(void);
 void cvmidid_task(void);                // TinyUSB, the queue out, and what came in to cvusb_midi_packet()
 bool cvmidid_mounted(void);             // a computer has taken the device
 bool cvmidid_host_seen(void);           // a computer has answered
+#if CVUSB_MIDI_TIMED
+// (no queue here: cvusb.c's timed queue, through this, after cvmidid_task())
+uint32_t cvmidid_fifo(const uint8_t *b, uint32_t n, void *ctx);
+#else
 bool cvmidid_write(const uint8_t *msg, uint32_t n);
+#endif

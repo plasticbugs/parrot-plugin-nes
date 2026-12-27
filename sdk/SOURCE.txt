@@ -1,12 +1,20 @@
 The starter kit's sdk/ (https://github.com/plasticbugs/parrot-plugin-template)
-at its commit 113259fca9f02c26b67508047c8a917a69b20ae0 (branch sdk-118)
-copied 2026-12-11, with this folder's own README.md and LICENSE. The kit's
+at its commit c877cec3b99080d13f2deb3d6d2ad5cd93d5fdb4 (branch pal)
+copied 2026-12-26, with this folder's own README.md and LICENSE. The kit's
 SOURCE.txt, which says where each part of it comes from:
 
-commit dd1569b0e8ca745f0fb402ac809a4fc214188c8c
-date   2026-12-11T21:28:02-08:00
-about  Merge branch colourbw: the converter's Color detail look, sizes and new style
-copied 2026-12-12T05:30:51Z by tools/update-sdk.sh
+commit 016684f9fb914a97a23b235f143de0530151f32b
+date   2026-12-12T06:09:00-08:00
+about  SDK: plugins' pads without sw2pro.c, ONE_PAD, five Xbox interfaces
+copied 2026-12-12T14:10:05Z by tools/update-sdk.sh
+
+016684f is the cart's branch padslim, dd1569b (firmware 1.18) and one
+commit: a plugin's pads without sw2pro.c (CVPAD_S2 0: the Switch 2 Pro
+through the firmware's pad table, so firmware 1.17 or later for it), ONE_PAD
+(cvcart_features(... PADS ONE_PAD), cvpad_use(... ONE_PAD): one pad slot)
+and room for five Xbox interfaces, not six, by cvplugin.cmake's
+cvpad_switches(); cvpad_use(... ALL_DRIVERS) for the pads as the firmware
+has them. The firmware itself builds the same to the byte.
 
 dd1569b is the cart's main with firmware 1.18. Since the last copy (4070e7f)
 it brought: the pad table (cvpadtab.c/.h, padtable.txt, mkpadtable.py; the
@@ -64,8 +72,9 @@ also, from elsewhere:
       the kit's own: cvusb_small() and CVUSB_OPTIMIZE (-Os by default),
       TinyUSB's sources and the SDK's USB files built for size, from
       cvpad_use() and cvcart_features(); CVPAD_SOURCES, the one list of
-      the pad files (cvpad.c, swpro.c, sw2pro.c, cvpadtab.c, hidpad.c,
-      xinput.c) that both use and a plugin can name; and the dips line in
+      the pad files (cvpad.c, swpro.c, cvpadtab.c, hidpad.c, xinput.c;
+      sw2pro.c only with ALL_DRIVERS) that both use and a plugin can
+      name; and the dips line in
       the USES comment. Not in the cart's repository yet: put it there
       before the next tools/update-sdk.sh
   firmware/revc/sdk/cvplayers.h, cvinput.h, README.md and
@@ -77,3 +86,25 @@ also, from elsewhere:
   firmware/revc/sdk/reserve.ld, cvplugin.cmake and README.md
       the kit's own: ROOM, the RAM a plugin takes when it starts, checked
       at the link. Not in the cart's repository yet
+  firmware/revc/sdk/cvmidiq.c, cvmidiq.h, test/cvmidiq_test.c,
+  test/run.sh, and in cvusb.c/.h, cvusb_midid.c, cvusb_pvt.h,
+  cvplugin.cmake and README.md
+      the kit's own: MIDI_TIMED (cvcart_features), MIDI on time with
+      cvusb_midi_send_at() and cvusb_midi_lead(), from the SCUMM plugin's
+      midiq.c (0.2.21, branch midi-steady). Without MIDI_TIMED, plugins and
+      the firmware build the same to the byte. Not in the cart's
+      repository yet
+  firmware/revc/sdk/cvframes.c, cvkernel.c, cvfserve.S,
+  test/cvshort_sim.py, test/cvframes.sh, test/clock.sh and
+  sdplayer/test/cvserve_sim.py (functions in .text)
+      the kit's own: the way back to the menu with a Collectorvision
+      Phoenix's short reads (about 280 ns). The handoff takes a read by two
+      samples in one turn, and once the kernel is all RST 0 (home_task) a
+      header read counts without the long check (the cvf_serve2 loop). The
+      menu has the same fix from firmware 1.27
+  gbcv/kernel/gbkernel.asm, firmware/revc/sdk/cvframes.c/.h, cvtv.h,
+  cvpace.h, test/cvtv_test.c, test/cvframes_sim.py, test/run.sh and
+  README.md
+      the kit's own: PAL consoles. A list's end 3 (the next list at once),
+      cvf_tv_t() and an emulator's pace. Not in the cart's repository yet:
+      put it there before the next tools/update-sdk.sh
